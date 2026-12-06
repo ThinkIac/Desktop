@@ -1,6 +1,9 @@
-// Renderer do dashboard: lista Cloud (fixa) + perfis locais, criação de
-// perfil com admin, detalhe do utilizador primário e redefinição de senha.
-const profilesEl = document.getElementById('profiles')
+// Renderer do dashboard, estilo LocalWP refinado: barra lateral escura com
+// a lista (Cloud fixa + perfis locais) e conteúdo claro com o detalhe do
+// item selecionado. A criação de perfil define o admin logo ali.
+const cloudListEl = document.getElementById('cloud-list')
+const profileListEl = document.getElementById('profile-list')
+const detailEl = document.getElementById('detail')
 const createPanel = document.getElementById('create-panel')
 const createError = document.getElementById('create-error')
 const showCreateButton = document.getElementById('show-create')
@@ -10,9 +13,12 @@ const createCancel = document.getElementById('create-cancel')
 // Se a ponte não existir (preload não carregou), falha de forma visível em
 // vez de morrer em silêncio a meio do script e deixar os botões mortos.
 if (typeof window.dashboard === 'undefined') {
-  profilesEl.innerHTML = '<p class="empty">Não foi possível ligar ao processo principal (ponte do dashboard em falta). Fecha e volta a abrir o ThinkIac.</p>'
+  detailEl.innerHTML = '<p class="empty">Não foi possível ligar ao processo principal (ponte do dashboard em falta). Fecha e volta a abrir o ThinkIac.</p>'
   throw new Error('window.dashboard em falta: o preload não carregou.')
 }
+
+let profiles = []
+let selected = 'cloud' // 'cloud' | profile id | 'create'
 
 const esc = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -27,58 +33,128 @@ function formatLastUsed(iso) {
   }
 }
 
-function profileCard(profile) {
+function sideItem({ key, name, meta, dot, selected: isSelected }) {
   return `
-  <div class="card" data-profile-id="${esc(profile.id)}">
-    <div class="row">
-      <div class="grow">
-        <div class="name">${esc(profile.name)}</div>
-        <div class="meta">base <code>${esc(profile.base)}</code> · ${esc(formatLastUsed(profile.lastUsedAt))}</div>
-        <div class="meta">admin: <code>${esc(profile.adminUsername)}</code> · ${esc(profile.adminEmail)}</div>
-      </div>
-      <span class="badge ${profile.running ? 'running' : ''}">${profile.running ? 'A correr' : 'Parado'}</span>
-      <div class="actions">
-        <button type="button" class="primary" data-action="open">Abrir</button>
-        <button type="button" data-action="reset">Redefinir senha</button>
-        <button type="button" class="danger" data-action="delete">Apagar</button>
-      </div>
-    </div>
-    <div class="reset-form" data-reset-form hidden>
-      <p class="note">A nova senha tem de ter pelo menos 12 caracteres. A troca invalida as sessões do utilizador.</p>
-      <div class="field">
-        <label>Nova senha</label>
-        <input type="password" data-reset-password autocomplete="new-password" placeholder="Nova senha do admin">
-      </div>
-      <div class="field">
-        <label>Confirmar nova senha</label>
-        <input type="password" data-reset-password-confirm autocomplete="new-password" placeholder="Repete a nova senha">
-      </div>
-      <div class="actions">
-        <button type="button" class="primary" data-action="reset-submit">Guardar nova senha</button>
-        <button type="button" data-action="reset-cancel">Cancelar</button>
-      </div>
-      <p class="result" data-reset-result hidden></p>
-    </div>
+  <button type="button" class="side-item${isSelected ? ' selected' : ''}" data-select="${esc(key)}">
+    <span class="dot ${esc(dot)}"></span>
+    <span class="item-text">
+      <span class="item-name">${esc(name)}</span>
+      <span class="item-meta">${esc(meta)}</span>
+    </span>
+  </button>`
+}
+
+function renderSidebar() {
+  cloudListEl.innerHTML = sideItem({
+    key: 'cloud',
+    name: 'Cloud',
+    meta: 'thinkiac.cloud',
+    dot: 'fixed',
+    selected: selected === 'cloud',
+  })
+  profileListEl.innerHTML = profiles.length
+    ? profiles.map((profile) => sideItem({
+      key: profile.id,
+      name: profile.name,
+      meta: `base ${profile.base} · ${profile.running ? 'a correr' : 'parado'}`,
+      dot: profile.running ? 'running' : '',
+      selected: selected === profile.id,
+    })).join('')
+    : '<p style="padding: 4px 18px; font-size: 12px; color: var(--side-muted);">Ainda não há perfis locais.</p>'
+}
+
+function cloudDetail() {
+  return `
+  <p class="eyebrow">Cloud — fixa</p>
+  <h1>Cloud <span class="status fixed"><span class="dot"></span>Sempre disponível</span></h1>
+  <p class="subtitle">Os teus agentes na nuvem, em thinkiac.cloud.</p>
+  <div class="actions">
+    <button type="button" class="primary" data-action="open-cloud">Abrir Cloud</button>
+  </div>
+  <div class="info">
+    <div class="info-row"><span class="label">Endereço</span><span class="value"><code>thinkiac.cloud</code></span></div>
+    <div class="info-row"><span class="label">Conta</span><span class="value">A tua conta Cloud — o login é feito no navegador.</span></div>
   </div>`
+}
+
+function profileDetail(profile) {
+  return `
+  <p class="eyebrow">Perfil local</p>
+  <h1>${esc(profile.name)} <span class="status${profile.running ? ' running' : ''}"><span class="dot"></span>${profile.running ? 'A correr' : 'Parado'}</span></h1>
+  <p class="subtitle">base <code>${esc(profile.base)}</code> · ${esc(formatLastUsed(profile.lastUsedAt))}</p>
+  <div class="actions">
+    <button type="button" class="primary" data-action="open">Abrir</button>
+    <button type="button" data-action="reset">Redefinir senha</button>
+    <button type="button" class="danger" data-action="delete">Apagar</button>
+  </div>
+  <div class="info">
+    <div class="info-row"><span class="label">Base</span><span class="value"><code>${esc(profile.base)}</code></span></div>
+    <div class="info-row"><span class="label">Administrador</span><span class="value" data-admin-line><code>${esc(profile.adminUsername)}</code> · ${esc(profile.adminEmail)}</span></div>
+    <div class="info-row"><span class="label">Última utilização</span><span class="value">${esc(formatLastUsed(profile.lastUsedAt))}</span></div>
+    <div class="info-row"><span class="label">Estado</span><span class="value">${profile.running ? 'A correr' : 'Parado'}</span></div>
+  </div>
+  <div class="reset-form" data-reset-form hidden>
+    <p class="note">A nova senha tem de ter pelo menos 12 caracteres. A troca invalida as sessões do utilizador.</p>
+    <div class="field">
+      <label>Nova senha</label>
+      <input type="password" data-reset-password autocomplete="new-password" placeholder="Nova senha do admin">
+    </div>
+    <div class="field">
+      <label>Confirmar nova senha</label>
+      <input type="password" data-reset-password-confirm autocomplete="new-password" placeholder="Repete a nova senha">
+    </div>
+    <div class="actions" style="margin-bottom:0;">
+      <button type="button" class="primary" data-action="reset-submit">Guardar nova senha</button>
+      <button type="button" data-action="reset-cancel">Cancelar</button>
+    </div>
+    <p class="result" data-reset-result hidden></p>
+  </div>`
+}
+
+function renderDetail() {
+  createPanel.hidden = selected !== 'create'
+  if (selected === 'create') {
+    detailEl.innerHTML = ''
+    return
+  }
+  if (selected === 'cloud') {
+    detailEl.innerHTML = cloudDetail()
+    return
+  }
+  const profile = profiles.find((item) => item.id === selected)
+  if (!profile) {
+    detailEl.innerHTML = profiles.length
+      ? ''
+      : '<p class="empty">Ainda não há perfis locais. Cria o primeiro — defines o administrador logo na criação.</p>'
+    return
+  }
+  detailEl.innerHTML = profileDetail(profile)
+}
+
+function render() {
+  renderSidebar()
+  renderDetail()
 }
 
 async function refresh() {
   const data = await window.dashboard.listProfiles()
   if (!data || !Array.isArray(data.profiles)) {
-    profilesEl.innerHTML = '<p class="empty">Não foi possível carregar os perfis.</p>'
+    detailEl.innerHTML = '<p class="empty">Não foi possível carregar os perfis.</p>'
     return
   }
-  profilesEl.innerHTML = data.profiles.length
-    ? data.profiles.map(profileCard).join('')
-    : '<p class="empty">Ainda não há perfis locais. Cria o primeiro — defines o administrador logo na criação.</p>'
+  profiles = data.profiles
+  if (selected !== 'cloud' && selected !== 'create' && !profiles.some((item) => item.id === selected)) {
+    selected = profiles[0]?.id ?? 'cloud'
+  }
+  render()
   // E-mail do utilizador primário confirmado com o runtime, quando está a correr.
-  for (const profile of data.profiles) {
-    if (!profile.running) continue
+  const current = profiles.find((item) => item.id === selected)
+  if (current?.running) {
     try {
-      const live = await window.dashboard.getPrimaryUser(profile.id)
-      if (live?.email && live.email !== profile.adminEmail) {
-        const card = profilesEl.querySelector(`[data-profile-id="${profile.id}"] .meta`)
-        if (card) card.innerHTML = `admin: <code>${esc(live.username || profile.adminUsername)}</code> · ${esc(live.email)}`
+      const live = await window.dashboard.getPrimaryUser(current.id)
+      if (live?.email && live.email !== current.adminEmail) {
+        const line = detailEl.querySelector('[data-admin-line]')
+        if (line) line.innerHTML = `<code>${esc(live.username || current.adminUsername)}</code> · ${esc(live.email)}`
       }
     } catch {}
   }
@@ -93,21 +169,29 @@ function setFieldError(fieldId, message) {
 }
 
 function showCreate() {
-  createPanel.hidden = false
+  selected = 'create'
   createError.classList.remove('show')
   createError.textContent = ''
+  render()
   document.getElementById('profile-name').focus()
 }
 
 function hideCreate() {
-  createPanel.hidden = true
+  selected = profiles[0]?.id ?? 'cloud'
+  render()
 }
 
 showCreateButton.addEventListener('click', showCreate)
 createCancel.addEventListener('click', hideCreate)
 window.dashboard.onShowCreate(() => showCreate())
 window.dashboard.onProfilesChanged(() => { refresh() })
-document.getElementById('open-cloud').addEventListener('click', () => { window.dashboard.openCloud() })
+
+document.querySelector('.sidebar').addEventListener('click', (event) => {
+  const item = event.target.closest('[data-select]')
+  if (!item) return
+  selected = item.dataset.select
+  render()
+})
 
 createSubmit.addEventListener('click', async () => {
   createSubmit.disabled = true
@@ -138,24 +222,32 @@ createSubmit.addEventListener('click', async () => {
       }
       return
     }
-    hideCreate()
     document.getElementById('profile-name').value = ''
     document.getElementById('admin-username').value = ''
     document.getElementById('admin-email').value = ''
     document.getElementById('admin-password').value = ''
     await refresh()
+    if (result.profile?.id) {
+      selected = result.profile.id
+      render()
+    }
   } finally {
     createSubmit.disabled = false
   }
 })
 
-profilesEl.addEventListener('click', async (event) => {
+detailEl.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-action]')
   if (!button) return
-  const card = event.target.closest('[data-profile-id]')
-  if (!card) return
-  const id = card.dataset.profileId
   const action = button.dataset.action
+  if (action === 'open-cloud') {
+    button.disabled = true
+    try { await window.dashboard.openCloud() } finally { button.disabled = false }
+    return
+  }
+  const profile = profiles.find((item) => item.id === selected)
+  if (!profile) return
+  const id = profile.id
   if (action === 'open') {
     button.disabled = true
     try { await window.dashboard.openProfile(id) } finally { button.disabled = false }
@@ -175,12 +267,13 @@ profilesEl.addEventListener('click', async (event) => {
     try {
       const result = await window.dashboard.deleteProfile(id)
       if (!result?.ok) alert(result?.error || 'Não foi possível apagar o perfil.')
+      selected = 'cloud'
       await refresh()
     } finally { button.disabled = false }
     return
   }
-  const resetForm = card.querySelector('[data-reset-form]')
-  const resetResult = card.querySelector('[data-reset-result]')
+  const resetForm = detailEl.querySelector('[data-reset-form]')
+  const resetResult = detailEl.querySelector('[data-reset-result]')
   if (action === 'reset') {
     resetForm.hidden = !resetForm.hidden
     resetResult.hidden = true
@@ -192,8 +285,8 @@ profilesEl.addEventListener('click', async (event) => {
     return
   }
   if (action === 'reset-submit') {
-    const password = card.querySelector('[data-reset-password]').value
-    const confirm = card.querySelector('[data-reset-password-confirm]').value
+    const password = detailEl.querySelector('[data-reset-password]').value
+    const confirm = detailEl.querySelector('[data-reset-password-confirm]').value
     resetResult.hidden = false
     if (password.length < 12) {
       resetResult.className = 'result error'
@@ -211,8 +304,8 @@ profilesEl.addEventListener('click', async (event) => {
       if (result?.ok) {
         resetResult.className = 'result ok'
         resetResult.textContent = 'Senha redefinida. As sessões do utilizador foram invalidadas.'
-        card.querySelector('[data-reset-password]').value = ''
-        card.querySelector('[data-reset-password-confirm]').value = ''
+        detailEl.querySelector('[data-reset-password]').value = ''
+        detailEl.querySelector('[data-reset-password-confirm]').value = ''
       } else {
         resetResult.className = 'result error'
         resetResult.textContent = result?.error || 'Não foi possível redefinir a senha.'
