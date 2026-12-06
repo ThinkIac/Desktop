@@ -7,6 +7,13 @@ const showCreateButton = document.getElementById('show-create')
 const createSubmit = document.getElementById('create-submit')
 const createCancel = document.getElementById('create-cancel')
 
+// Se a ponte não existir (preload não carregou), falha de forma visível em
+// vez de morrer em silêncio a meio do script e deixar os botões mortos.
+if (typeof window.dashboard === 'undefined') {
+  profilesEl.innerHTML = '<p class="empty">Não foi possível ligar ao processo principal (ponte do dashboard em falta). Fecha e volta a abrir o ThinkIac.</p>'
+  throw new Error('window.dashboard em falta: o preload não carregou.')
+}
+
 const esc = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;')

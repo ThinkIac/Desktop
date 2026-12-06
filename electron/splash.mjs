@@ -6,6 +6,13 @@ const statusEl = document.getElementById('status')
 const phraseEl = document.getElementById('phrase')
 const cancelButton = document.getElementById('cancel')
 
+// Se a ponte não existir (preload não carregou), falha de forma visível em
+// vez de morrer em silêncio e deixar a splash parada sem progresso.
+if (typeof window.runtime === 'undefined') {
+  statusEl.textContent = 'Não foi possível ligar ao processo principal (ponte da splash em falta).'
+  throw new Error('window.runtime em falta: o preload não carregou.')
+}
+
 // Frases rotativas durante o setup. Não são progresso real — são contexto
 // para o primeiro uso demorar sem parecer parado.
 const PHRASES = [
