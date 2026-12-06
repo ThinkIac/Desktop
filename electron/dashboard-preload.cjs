@@ -1,4 +1,8 @@
-import { contextBridge, ipcRenderer } from 'electron'
+// Preload do dashboard (CommonJS): com sandbox:true o Electron carrega o
+// preload como script clássico — um .mjs com `import` falha com
+// "Cannot use import statement outside a module" e o window.dashboard nunca
+// existe. O window-preload.cjs já usa este padrão e funciona.
+const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('dashboard', {
   listProfiles: () => ipcRenderer.invoke('dashboard:list-profiles'),
   createProfile: (data) => ipcRenderer.invoke('dashboard:create-profile', data),

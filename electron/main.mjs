@@ -341,7 +341,7 @@ function createContentWindow(targetKey, bounds, mode, localOriginValue) {
   })
   const titlebar = new WebContentsView({
     webPreferences: {
-      preload: join(import.meta.dirname, 'titlebar-preload.mjs'),
+      preload: join(import.meta.dirname, 'titlebar-preload.cjs'),
       contextIsolation: true,
       sandbox: true,
     },
@@ -407,7 +407,7 @@ function createModeSplash(parent) {
     resizable: false,
     skipTaskbar: true,
     backgroundColor: '#111111',
-    webPreferences: { sandbox: true, contextIsolation: true, preload: join(import.meta.dirname, 'splash-preload.mjs') },
+    webPreferences: { sandbox: true, contextIsolation: true, preload: join(import.meta.dirname, 'splash-preload.cjs') },
   })
   splash.on('close', (event) => { if (!quitting) event.preventDefault() })
   splash.once('ready-to-show', () => { if (!splash.isDestroyed()) splash.show() })
@@ -628,7 +628,7 @@ function createDashboard() {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111111' : '#ffffff',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: join(import.meta.dirname, 'dashboard-preload.mjs'),
+      preload: join(import.meta.dirname, 'dashboard-preload.cjs'),
       contextIsolation: true,
       sandbox: true,
     },

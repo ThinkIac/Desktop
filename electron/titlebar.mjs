@@ -18,6 +18,13 @@ const RESTORE_ICON = '<rect x="1" y="3" width="6.5" height="6.5" rx="1" stroke="
 
 let hiding = false
 
+// Se a ponte não existir (preload não carregou), falha de forma visível em
+// vez de morrer em silêncio e deixar os botões da faixa mortos.
+if (typeof window.titlebar === 'undefined') {
+  targetLabel.textContent = 'Erro na faixa de título'
+  throw new Error('window.titlebar em falta: o preload não carregou.')
+}
+
 function renderState(state) {
   if (!state) return
   targetLabel.textContent = state.label || (state.icon === 'cloud' ? 'Cloud' : 'Local')
