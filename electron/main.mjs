@@ -1,11 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from 'electron'
 import { createServer } from 'node:net'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createCloudIntegration, isCloudUrl } from './cloud.mjs'
-import { ensureRuntime, startRuntime, waitForReady } from './runtime-manager.mjs'
+import { ensureRuntime, openRuntimeLog, resolveReadyTimeout, startRuntime, waitForReady } from './runtime-manager.mjs'
 
 let runtimeProcess
+let runtimeLogPath
+let cancelLocalBoot = null
+let lastRuntimeStatus = ''
 let cloud
 let localOrigin
 let managedLocal = false
@@ -66,14 +70,14 @@ async function loadWindow(win, url, firstLoad) {
   }
 }
 
-async function localUrl() {
+async function localUrl({ reportProgress, onSoftTimeout, cancelSignal }) {
   const developmentUrl = !app.isPackaged && process.env.THINKIAC_DESKTOP_LOCAL_URL
   if (developmentUrl) {
     const url = new URL(developmentUrl)
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password) {
       throw new Error('Use um endereço HTTP de desenvolvimento em 127.0.0.1 com porta explícita.')
     }
-    const ready = await waitForReady({ port: Number(url.port), readinessPath: '/__ready' })
+    const ready = await waitForReady({ port: Number(url.port), readinessPath: '/__ready', onSoftTimeout, cancelSignal, onProgress: reportProgress })
     localOrigin = new URL(ready).origin
     return new URL('/view/auth/Login?next=%2Fview%2Fshell%2FIndex', ready).href
   }
@@ -83,23 +87,41 @@ async function localUrl() {
   const rootDir = join(app.getPath('userData'), 'local')
   const dataDir = join(rootDir, 'data')
   await mkdir(dataDir, { recursive: true })
+  const bootedMarker = join(rootDir, '.thinkiac-booted')
   const installed = await ensureRuntime({
     rootDir,
     bundledDir: app.isPackaged ? join(process.resourcesPath, 'runtime-bundle') : undefined,
-    onProgress: console.log,
+    onProgress: reportProgress,
   })
+  // Boot frio (Runtime acabado de instalar, ou nunca inicializado com sucesso
+  // antes) tem prazo de 600 s; boot quente, 120 s.
+  const coldBoot = installed.freshInstall || !existsSync(bootedMarker)
   const port = await localPort(rootDir)
   const mcpPort = process.env.MCP_PORT ? undefined : await portOrFallback(3333)
   managedLocal = true
-  runtimeProcess = startRuntime({ directory: installed.directory, runtime: installed.runtime, port, mcpPort, dataDir })
+  runtimeLogPath = undefined
+  const { path: logPath, stream: logStream } = await openRuntimeLog(rootDir)
+  runtimeLogPath = logPath
+  runtimeProcess = startRuntime({ directory: installed.directory, runtime: installed.runtime, port, mcpPort, dataDir, logStream })
   const child = runtimeProcess
   child.on('error', console.error)
+  child.once('close', () => { logStream.end() })
   child.once('exit', () => {
     if (runtimeProcess === child) {
       runtimeProcess = undefined
     }
   })
-  const ready = await waitForReady({ port, readinessPath: installed.runtime.readinessPath, child })
+  reportProgress('Iniciando Runtime local…')
+  const ready = await waitForReady({
+    port,
+    readinessPath: installed.runtime.readinessPath,
+    child,
+    timeoutMs: resolveReadyTimeout({ coldBoot }),
+    onSoftTimeout,
+    cancelSignal,
+    onProgress: reportProgress,
+  })
+  await writeFile(bootedMarker, JSON.stringify({ version: installed.runtime.version, at: new Date().toISOString() }, null, 2))
   localOrigin = new URL(ready).origin
   return new URL('/view/auth/Login?next=%2Fview%2Fshell%2FIndex', ready).href
 }
@@ -163,7 +185,7 @@ function createModeSplash(parent) {
     resizable: false,
     skipTaskbar: true,
     backgroundColor: '#111111',
-    webPreferences: { sandbox: true, contextIsolation: true },
+    webPreferences: { sandbox: true, contextIsolation: true, preload: join(import.meta.dirname, 'splash-preload.mjs') },
   })
   splash.on('close', (event) => { if (!quitting) event.preventDefault() })
   splash.once('ready-to-show', () => { if (!splash.isDestroyed()) splash.show() })
@@ -176,11 +198,48 @@ async function changeMode(target, url) {
   let destination = windows.get(target)
   let created = false
   const splash = source && target !== activeMode ? createModeSplash(source) : undefined
+  const bootController = new AbortController()
+  let softTimeoutShown = false
+  lastRuntimeStatus = ''
+  if (splash) {
+    // A splash pode ainda estar carregando quando o primeiro progresso chega;
+    // reenvia o último status (e o botão de cancelar) quando ela terminar.
+    splash.webContents.once('did-finish-load', () => {
+      if (splash.isDestroyed()) return
+      if (lastRuntimeStatus) splash.webContents.send('runtime-status', lastRuntimeStatus)
+      if (softTimeoutShown) splash.webContents.send('runtime-show-cancel')
+    })
+  }
+  const reportProgress = (message) => {
+    lastRuntimeStatus = message
+    if (splash && !splash.isDestroyed()) splash.webContents.send('runtime-status', message)
+  }
+  const onSoftTimeout = () => {
+    // O prazo estourou, mas o filho continua vivo: não mata, continua o
+    // polling e deixa o usuário decidir se espera ou cancela.
+    if (quitting) return
+    softTimeoutShown = true
+    reportProgress('Ainda instalando… o primeiro uso pode levar alguns minutos.')
+    if (splash && !splash.isDestroyed()) {
+      splash.webContents.send('runtime-show-cancel')
+      return
+    }
+    void dialog.showMessageBox({
+      type: 'info',
+      title: 'ThinkIac',
+      message: 'Ainda instalando o ThinkIac local…',
+      detail: 'O primeiro uso pode levar alguns minutos. Você pode continuar aguardando ou cancelar.',
+      buttons: ['Continuar aguardando', 'Cancelar'],
+      cancelId: 0,
+    }).then(({ response }) => { if (response === 1) bootController.abort() })
+  }
+  cancelLocalBoot = () => bootController.abort()
   try {
     if (target === 'local' && (!localOrigin || (managedLocal && !runtimeProcess))) {
       destination?.destroy()
       destination = undefined
-      url = await localUrl()
+      reportProgress('Preparando ThinkIac local…')
+      url = await localUrl({ reportProgress, onSoftTimeout, cancelSignal: bootController.signal })
     }
     if (quitting) return false
     if (!destination) {
@@ -213,21 +272,60 @@ async function changeMode(target, url) {
       runtimeProcess = undefined
     }
     if (splash && !splash.isDestroyed()) splash.destroy()
+    if (bootController.signal.aborted) {
+      // Cancelado pelo usuário na splash: volta em silêncio, sem erro.
+      if (!quitting) {
+        if (!source) app.quit()
+        else source.focus()
+      }
+      return false
+    }
     if (!quitting) {
+      const logPath = target === 'local' ? runtimeLogPath : undefined
+      const detail = error.message + (logPath ? `\n\nLogs do Runtime local: ${logPath}` : '')
+      if (!source) {
+        let response
+        for (;;) {
+          const buttons = target === 'local'
+            ? (logPath ? ['Tentar novamente', 'Abrir logs', 'Sair'] : ['Tentar novamente', 'Sair'])
+            : ['Tentar novamente', 'Abrir Local', 'Sair']
+          const chosen = await dialog.showMessageBox({
+            type: 'error',
+            title: 'ThinkIac',
+            message: target === 'local' ? 'O ThinkIac local não conseguiu iniciar.' : 'O ThinkIac Cloud não carregou.',
+            detail,
+            buttons,
+            cancelId: buttons.length - 1,
+          })
+          response = chosen.response
+          if (target === 'local' && logPath && response === 1) {
+            await shell.openPath(logPath)
+            continue
+          }
+          break
+        }
+        const quitIndex = target === 'local' ? (logPath ? 2 : 1) : 2
+        if (response === quitIndex) {
+          app.quit()
+          return false
+        }
+        if (target === 'cloud' && response === 1) return changeMode('local')
+        return changeMode(target, url)
+      }
       const { response } = await dialog.showMessageBox({
         type: 'error',
         title: 'ThinkIac',
         message: target === 'local' ? 'O ThinkIac local não conseguiu iniciar.' : 'O ThinkIac Cloud não carregou.',
-        detail: error.message,
-        buttons: source ? ['OK'] : ['Tentar novamente', 'Abrir Local', 'Sair'],
-        cancelId: source ? 0 : 2,
+        detail,
+        buttons: logPath ? ['Abrir logs', 'OK'] : ['OK'],
+        cancelId: logPath ? 1 : 0,
       })
-      if (!source && response !== 2) return changeMode(response === 0 ? target : 'local', response === 0 ? url : undefined)
-      if (!source) app.quit()
-      else source.focus()
+      if (logPath && response === 0) await shell.openPath(logPath)
+      source.focus()
     }
     return false
   } finally {
+    cancelLocalBoot = null
     if (splash && !splash.isDestroyed()) splash.destroy()
   }
 }
@@ -272,6 +370,11 @@ function registerWindowControls() {
     const pinned = !win.isAlwaysOnTop()
     win.setAlwaysOnTop(pinned)
     return pinned
+  })
+  // Cancelar vem da splash (janela modal do próprio app) durante o boot local.
+  ipcMain.handle('runtime-cancel', () => {
+    cancelLocalBoot?.()
+    return true
   })
 }
 

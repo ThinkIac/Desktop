@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, join, relative, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -10,6 +10,20 @@ import extract from 'extract-zip'
 
 export const RELEASES_URL = 'https://api.github.com/repos/ThinkIac/ThinkIac/releases'
 const REPOSITORY_URL = 'https://github.com/ThinkIac/ThinkIac'
+
+// O primeiro boot do Runtime local é frio: extração, instalação de pacotes e
+// bootstrap do Lógos, que numa máquina Windows real levam de 3 a 10 min sob o
+// Defender. Um boot quente (Runtime já instalado e já inicializado antes)
+// fica pronto em segundos. Quando não dá para saber, usa o prazo intermediário.
+export const COLD_BOOT_TIMEOUT_MS = 600_000
+export const WARM_BOOT_TIMEOUT_MS = 120_000
+export const UNKNOWN_BOOT_TIMEOUT_MS = 300_000
+
+export function resolveReadyTimeout({ coldBoot } = {}) {
+  if (coldBoot === true) return COLD_BOOT_TIMEOUT_MS
+  if (coldBoot === false) return WARM_BOOT_TIMEOUT_MS
+  return UNKNOWN_BOOT_TIMEOUT_MS
+}
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -98,6 +112,7 @@ async function installedRuntime(directory, runtime) {
 export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {} }) {
   const runtimeRoot = join(rootDir, 'runtime')
   await mkdir(runtimeRoot, { recursive: true })
+  onProgress('Verificando Runtime local…')
   const manifestPath = bundledDir && join(bundledDir, 'runtime-manifest.json')
   const bundledManifest = manifestPath && existsSync(manifestPath)
     ? JSON.parse(await readFile(manifestPath, 'utf8')) : null
@@ -105,7 +120,7 @@ export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {}
     for (const item of await readdir(runtimeRoot, { withFileTypes: true })) {
       if (!item.isDirectory() || item.name.startsWith('.')) continue
       const installed = await installedRuntime(join(runtimeRoot, item.name))
-      if (installed) return installed
+      if (installed) return { ...installed, freshInstall: false }
     }
   }
   const { manifest, runtime, archiveUrl } = bundledManifest
@@ -115,13 +130,13 @@ export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {}
   const installed = await installedRuntime(destination, runtime)
   if (installed) {
     if (!installed.marker.manifest) await writeMarker(destination, manifest, runtime)
-    return installed
+    return { ...installed, freshInstall: false }
   }
 
   // Preserve data written beside older runtime versions and partial installs.
   const target = existsSync(destination) ? `${destination}-${runtime.platform.sha256.slice(0, 12)}` : destination
   const repaired = await installedRuntime(target, runtime)
-  if (repaired) return repaired
+  if (repaired) return { ...repaired, freshInstall: false }
   const staging = await mkdtemp(join(runtimeRoot, '.staging-'))
   const archive = bundledManifest ? join(bundledDir, runtime.platform.asset) : join(staging, 'runtime.zip')
   try {
@@ -136,7 +151,7 @@ export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {}
     assert(isInside(staging, extracted) && hasRuntimeFiles(extracted, runtime), 'O ZIP do Runtime está incompleto.')
     await writeMarker(extracted, manifest, runtime)
     await rename(extracted, target)
-    return { runtime, directory: target }
+    return { runtime, directory: target, freshInstall: true }
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
@@ -148,7 +163,28 @@ async function writeMarker(directory, manifest, runtime) {
   }, null, 2))
 }
 
-export function startRuntime({ directory, runtime, port, mcpPort, dataDir }) {
+const RUNTIME_LOG_MAX_BYTES = 5 * 1024 * 1024
+
+// Log rotativo do Runtime local em userData: quando runtime.log passa do
+// limite, vira runtime.log.1 (só uma geração antiga é guardada).
+export async function openRuntimeLog(logDir, { maxBytes = RUNTIME_LOG_MAX_BYTES } = {}) {
+  await mkdir(logDir, { recursive: true })
+  const path = join(logDir, 'runtime.log')
+  try {
+    const { size } = await stat(path)
+    if (size >= maxBytes) {
+      await rm(join(logDir, 'runtime.log.1'), { force: true })
+      await rename(path, join(logDir, 'runtime.log.1'))
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  const stream = createWriteStream(path, { flags: 'a' })
+  stream.write(`--- ThinkIac Desktop — log do Runtime local (${new Date().toISOString()}) ---\n`)
+  return { path, stream }
+}
+
+export function startRuntime({ directory, runtime, port, mcpPort, dataDir, logStream }) {
   const entrypoint = join(directory, runtime.entrypoint)
   const child = spawn(join(directory, runtime.platform.nodeEntrypoint), [entrypoint], {
     cwd: directory,
@@ -166,22 +202,30 @@ export function startRuntime({ directory, runtime, port, mcpPort, dataDir }) {
     stdio: 'pipe',
     windowsHide: true
   })
-  child.stdout?.on('data', (data) => console.log(`[runtime] ${data}`))
-  child.stderr?.on('data', (data) => console.error(`[runtime] ${data}`))
+  child.stdout?.on('data', (data) => { console.log(`[runtime] ${data}`); logStream?.write(data) })
+  child.stderr?.on('data', (data) => { console.error(`[runtime] ${data}`); logStream?.write(data) })
   return child
 }
 
-export async function waitForReady({ port, readinessPath, child, timeoutMs = 90_000 }) {
+// Aguarda o readiness do Runtime local. O prazo (timeoutMs) é um prazo
+// flexível: quando estoura, onSoftTimeout é chamado uma vez e o polling
+// CONTINUA com o filho vivo — nada é morto aqui. A espera só termina quando
+// o runtime fica pronto, o filho encerra/erro, ou cancelSignal é abortado
+// (só então o chamador deve matar o filho).
+export async function waitForReady({ port, readinessPath, child, timeoutMs = UNKNOWN_BOOT_TIMEOUT_MS, onSoftTimeout, cancelSignal, onProgress = () => {} }) {
   const url = `http://127.0.0.1:${port}${readinessPath}`
   const controller = new AbortController()
-  const deadline = setTimeout(() => controller.abort(new Error('O Runtime local não respondeu dentro do prazo.')), timeoutMs)
   const onError = (error) => controller.abort(error)
   const onExit = (code, signal) => controller.abort(new Error(`O Runtime local encerrou durante a inicialização (${signal ?? code}).`))
+  const onCancel = () => controller.abort(cancelSignal?.reason ?? new Error('A inicialização do Runtime local foi cancelada.'))
   child?.once('error', onError)
   child?.once('exit', onExit)
+  cancelSignal?.addEventListener('abort', onCancel, { once: true })
+  const softDeadline = setTimeout(() => { onSoftTimeout?.() }, timeoutMs)
   const { signal } = controller
   try {
     if (child && (child.exitCode !== null || child.signalCode !== null)) onExit(child.exitCode, child.signalCode)
+    onProgress('Aguardando o Runtime local responder…')
     for (;;) {
       signal.throwIfAborted()
       try {
@@ -194,7 +238,8 @@ export async function waitForReady({ port, readinessPath, child, timeoutMs = 90_
   } catch (error) {
     throw signal.reason ?? error
   } finally {
-    clearTimeout(deadline)
+    clearTimeout(softDeadline)
+    cancelSignal?.removeEventListener('abort', onCancel)
     child?.off('error', onError)
     child?.off('exit', onExit)
   }
