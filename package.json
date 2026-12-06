@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "check": "node --check electron/main.mjs && node --check electron/runtime-manager.mjs && node --check electron/cloud.mjs && node --check electron/window-preload.cjs && node --check electron/splash-preload.mjs && node --check electron/splash.mjs && node --check test/runtime-manager.test.mjs",
+    "check": "node --check electron/main.mjs && node --check electron/runtime-manager.mjs && node --check electron/cloud.mjs && node --check electron/profiles.mjs && node --check electron/window-preload.cjs && node --check electron/splash-preload.mjs && node --check electron/splash.mjs && node --check electron/titlebar-preload.mjs && node --check electron/titlebar.mjs && node --check electron/dashboard-preload.mjs && node --check electron/dashboard.mjs && node --check test/runtime-manager.test.mjs && node --check test/profiles.test.mjs",
     "build:win": "electron-builder --win portable"
   },
   "dependencies": {

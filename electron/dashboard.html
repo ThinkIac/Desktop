@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'self'">
+  <title>ThinkIac</title>
+  <style>
+    @font-face {
+      font-family: Ubuntu;
+      src: url('ubuntu-greek-500-normal.woff2') format('woff2');
+      font-weight: 500;
+      font-display: swap;
+    }
+    [data-theme="dark"] {
+      --tk-bg: #111111;
+      --tk-surface: #1b1b1b;
+      --tk-surface-2: #242424;
+      --tk-text: #f5f5f5;
+      --tk-muted: rgba(245, 245, 245, .55);
+      --tk-border: rgba(245, 245, 245, .14);
+      --tk-accent: #7fb5ff;
+      --tk-danger: #ff8a8a;
+      --tk-font: Ubuntu, system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      color: var(--tk-text);
+      background: var(--tk-bg);
+      font: 400 14px/1.5 var(--tk-font);
+    }
+    .page { max-width: 860px; margin: 0 auto; padding: 28px 24px 48px; }
+    header { margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 26px; font-weight: 500; }
+    h1 .sigma { opacity: .7; }
+    .subtitle { margin: 4px 0 0; color: var(--tk-muted); }
+    h2 { font-size: 13px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--tk-muted); margin: 28px 0 10px; }
+    .card {
+      background: var(--tk-surface);
+      border: 1px solid var(--tk-border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      margin-bottom: 10px;
+    }
+    .card.cloud { border-color: rgba(127, 181, 255, .35); }
+    .row { display: flex; align-items: center; gap: 12px; }
+    .grow { flex: 1; min-width: 0; }
+    .name { font-size: 16px; font-weight: 500; }
+    .meta { color: var(--tk-muted); font-size: 13px; margin-top: 2px; }
+    .meta code { font-size: 12px; }
+    .badge {
+      flex: none;
+      font-size: 12px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--tk-border);
+      color: var(--tk-muted);
+    }
+    .badge.running { color: #9be29b; border-color: rgba(155, 226, 155, .4); }
+    .badge.fixed { color: var(--tk-accent); border-color: rgba(127, 181, 255, .4); }
+    button {
+      font: 500 13px/1 var(--tk-font);
+      color: var(--tk-text);
+      background: var(--tk-surface-2);
+      border: 1px solid var(--tk-border);
+      border-radius: 8px;
+      padding: 9px 14px;
+      cursor: pointer;
+    }
+    button:hover { border-color: rgba(245, 245, 245, .35); }
+    button:disabled { opacity: .45; cursor: default; }
+    button.primary { background: var(--tk-text); color: var(--tk-bg); border-color: transparent; }
+    button.danger { color: var(--tk-danger); }
+    button.danger.armed { background: rgba(255, 138, 138, .15); border-color: rgba(255, 138, 138, .5); }
+    .actions { display: flex; gap: 8px; flex: none; }
+    .empty { color: var(--tk-muted); font-size: 13px; padding: 12px 2px; }
+    .panel {
+      background: var(--tk-surface);
+      border: 1px solid var(--tk-border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-top: 12px;
+    }
+    .panel h3 { margin: 0 0 12px; font-size: 15px; font-weight: 500; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 13px; color: var(--tk-muted); margin-bottom: 4px; }
+    .field input, .field select {
+      width: 100%;
+      font: 400 14px/1.4 var(--tk-font);
+      color: var(--tk-text);
+      background: var(--tk-bg);
+      border: 1px solid var(--tk-border);
+      border-radius: 8px;
+      padding: 9px 11px;
+    }
+    .field input:focus, .field select:focus { outline: 1px solid var(--tk-accent); border-color: var(--tk-accent); }
+    .field .error { display: none; color: var(--tk-danger); font-size: 12px; margin-top: 4px; }
+    .field.invalid .error { display: block; }
+    .field.invalid input { border-color: var(--tk-danger); }
+    .hint { color: var(--tk-muted); font-size: 12px; margin: 2px 0 0; }
+    .form-error { display: none; color: var(--tk-danger); font-size: 13px; margin: 4px 0 12px; }
+    .form-error.show { display: block; }
+    .reset-form { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--tk-border); }
+    .reset-form .note { color: var(--tk-muted); font-size: 12px; margin: 0 0 10px; }
+    .result { font-size: 13px; margin: 10px 0 0; }
+    .result.error { color: var(--tk-danger); }
+    .result.ok { color: #9be29b; }
+    footer { margin-top: 32px; color: var(--tk-muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header>
+      <h1><span class="sigma">Σ</span> ThinkIac</h1>
+      <p class="subtitle">Escolhe onde trabalhar — Cloud ou um perfil local.</p>
+    </header>
+
+    <h2>Cloud</h2>
+    <div class="card cloud">
+      <div class="row">
+        <div class="grow">
+          <div class="name">Cloud</div>
+          <div class="meta">thinkiac.cloud — os teus agentes na nuvem</div>
+        </div>
+        <span class="badge fixed">Fixa</span>
+        <div class="actions">
+          <button type="button" class="primary" id="open-cloud">Abrir Cloud</button>
+        </div>
+      </div>
+    </div>
+
+    <h2>Perfis locais</h2>
+    <div id="profiles"></div>
+    <div class="actions" style="margin-top: 4px;">
+      <button type="button" id="show-create">Criar novo perfil</button>
+    </div>
+
+    <div class="panel" id="create-panel" hidden>
+      <h3>Criar novo perfil</h3>
+      <p class="form-error" id="create-error"></p>
+      <div class="field" id="field-name">
+        <label for="profile-name">Nome do perfil</label>
+        <input id="profile-name" type="text" autocomplete="off" placeholder="Ex.: Trabalho">
+        <p class="error"></p>
+      </div>
+      <div class="field">
+        <label for="profile-base">Base</label>
+        <select id="profile-base">
+          <option value="default">default — o perfil completo do ThinkIac</option>
+        </select>
+        <p class="hint">O perfil é instalado no primeiro arranque (o download é o primeiro boot dele).</p>
+      </div>
+      <div class="field" id="field-username">
+        <label for="admin-username">Administrador — utilizador</label>
+        <input id="admin-username" type="text" autocomplete="off" placeholder="Ex.: joao">
+        <p class="hint">3–63 caracteres, minúsculas, letras/números/hífen. “admin” é reservado.</p>
+        <p class="error"></p>
+      </div>
+      <div class="field" id="field-email">
+        <label for="admin-email">Administrador — e-mail</label>
+        <input id="admin-email" type="email" autocomplete="off" placeholder="Ex.: joao@exemplo.com">
+        <p class="error"></p>
+      </div>
+      <div class="field" id="field-password">
+        <label for="admin-password">Administrador — senha</label>
+        <input id="admin-password" type="password" autocomplete="new-password" placeholder="Pelo menos 12 caracteres">
+        <p class="hint">Guardada com a criptografia do sistema (safeStorage) — nunca em texto simples.</p>
+        <p class="error"></p>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="create-submit">Criar perfil</button>
+        <button type="button" id="create-cancel">Cancelar</button>
+      </div>
+    </div>
+
+    <footer>
+      Os perfis locais correm só nesta máquina: cada um tem os seus dados, a sua porta e o seu administrador.
+      O primeiro arranque de um perfil pode levar alguns minutos.
+    </footer>
+  </div>
+  <script type="module" src="./dashboard.mjs"></script>
+</body>
+</html>

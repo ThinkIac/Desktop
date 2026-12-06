@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
-  COLD_BOOT_TIMEOUT_MS, UNKNOWN_BOOT_TIMEOUT_MS, WARM_BOOT_TIMEOUT_MS,
-  RELEASES_URL, latestRuntimeRelease, openRuntimeLog, resolveReadyTimeout,
+  BOOT_TOTAL_PHASES, COLD_BOOT_TIMEOUT_MS, UNKNOWN_BOOT_TIMEOUT_MS, WARM_BOOT_TIMEOUT_MS,
+  RELEASES_URL, buildRuntimeEnv, latestRuntimeRelease, openRuntimeLog, resolveReadyTimeout,
   validateManifest, waitForReady,
 } from '../electron/runtime-manager.mjs'
 
@@ -48,6 +48,64 @@ test('procura uma release Windows depois de uma release de código-fonte', async
   t.mock.method(globalThis, 'fetch', async (url) => Response.json(responses.get(url)))
   const selected = await latestRuntimeRelease(() => {})
   assert.equal(selected.archiveUrl, 'https://example.test/runtime.zip')
+})
+
+test('o progresso da release é estruturado: { step, total, message }', async (t) => {
+  const responses = new Map([
+    [`${RELEASES_URL}?per_page=30&page=1`, [{
+      assets: [
+        { name: 'runtime-manifest.json', browser_download_url: 'https://example.test/windows' },
+        { name: windowsManifest.runtime.platforms['win32-x64'].asset, browser_download_url: 'https://example.test/runtime.zip' },
+      ],
+    }]],
+    ['https://example.test/windows', windowsManifest],
+  ])
+  t.mock.method(globalThis, 'fetch', async (url) => Response.json(responses.get(url)))
+  const seen = []
+  await latestRuntimeRelease((progress) => { seen.push(progress) })
+  assert.equal(BOOT_TOTAL_PHASES, 5)
+  assert.ok(seen.length >= 1)
+  for (const progress of seen) {
+    assert.equal(typeof progress.step, 'number')
+    assert.equal(progress.total, 5)
+    assert.equal(typeof progress.message, 'string')
+    assert.ok(progress.message.length > 0)
+  }
+  assert.equal(seen[0].step, 1)
+})
+
+test('waitForReady emite a fase 5/5 enquanto aguarda', async (t) => {
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json', Connection: 'close' }).end('{"ready":true}')
+  })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  t.after(() => server.close())
+  const seen = []
+  await waitForReady({
+    port: server.address().port, readinessPath: '/__ready', timeoutMs: 2_000,
+    onProgress: (progress) => { seen.push(progress) },
+  })
+  assert.deepEqual(seen, [{ step: 5, total: 5, message: 'Aguardando o Runtime local responder…' }])
+})
+
+test('buildRuntimeEnv passa o perfil e o admin inicial só quando existem', () => {
+  const base = buildRuntimeEnv({ port: 4000, dataDir: '/tmp/data' })
+  assert.equal(base.PORT, '4000')
+  assert.equal(base.THINKIAC_DATA_DIR, '/tmp/data')
+  assert.equal(base.LOGOS_DATA_DIR, '/tmp/data')
+  assert.equal(base.THINKIAC_PROFILE, undefined)
+  assert.equal(base.INITIAL_AUTH_USER, undefined)
+  const withProfile = buildRuntimeEnv({
+    port: 4000,
+    dataDir: '/tmp/data',
+    profileFile: '/tmp/perfil/profile.json',
+    initialAdmin: { username: 'joao', email: 'joao@exemplo.com', password: 'uma senha longa', name: 'João' },
+  })
+  assert.equal(withProfile.THINKIAC_PROFILE, '/tmp/perfil/profile.json')
+  assert.equal(withProfile.INITIAL_AUTH_USER, 'joao')
+  assert.equal(withProfile.INITIAL_AUTH_EMAIL, 'joao@exemplo.com')
+  assert.equal(withProfile.INITIAL_AUTH_PASSWORD, 'uma senha longa')
+  assert.equal(withProfile.INITIAL_AUTH_NAME, 'João')
 })
 
 test('aguarda readiness JSON após um redirect para login', async (t) => {

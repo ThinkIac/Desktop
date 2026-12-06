@@ -135,8 +135,10 @@ export function createCloudIntegration({ focusCloud }) {
   }
 
   // Impede que ESTA janela navegue para o consentimento; manda para fora.
-  function instalarInterceptacaoDeOauth(win) {
-    win.webContents.on('will-navigate', (event, url) => {
+  // Recebe o webContents do conteúdo (a janela é um BaseWindow com
+  // WebContentsViews: faixa no topo + conteúdo).
+  function instalarInterceptacaoDeOauth(webContents) {
+    webContents.on('will-navigate', (event, url) => {
       if (!ehUrlDeOauth(url)) return
       event.preventDefault()
       shell.openExternal(url).catch((e) => console.warn('Falha ao abrir navegador:', e.message))
@@ -145,7 +147,7 @@ export function createCloudIntegration({ focusCloud }) {
     // Só o OAuth é desviado. O resto mantém o comportamento de sempre — o SSO
     // manda o usuário para <slug>.thinkiac.cloud, e bloquear isso quebraria o
     // acesso à instância do tenant.
-    win.webContents.setWindowOpenHandler(({ url }) => {
+    webContents.setWindowOpenHandler(({ url }) => {
       if (ehUrlDeOauth(url)) {
         shell.openExternal(url).catch(() => {})
         return { action: 'deny' }

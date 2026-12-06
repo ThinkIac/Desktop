@@ -33,6 +33,15 @@ window.addEventListener('DOMContentLoaded', () => {
       border-radius: var(--tk-radius-md, 8px);
       padding: 3px 5px;
       font-family: var(--tk-font, Ubuntu, system-ui, sans-serif);
+      /* Fallback: só aparece quando a faixa de título está escondida
+         (fullscreen ou janela estreita). A transição é o fade "some lá,
+         aparece cá" entre a faixa e o hub. */
+      opacity: 1;
+      transition: opacity 200ms ease-out;
+    }
+    .win-hub.hub-hidden {
+      opacity: 0;
+      pointer-events: none;
     }
     .hub-drag {
       display: flex;
@@ -66,7 +75,6 @@ window.addEventListener('DOMContentLoaded', () => {
       transition: opacity 200ms ease-out;
       -webkit-app-region: no-drag;
     }
-    .hub-btn.mode-action { width: auto; gap: 5px; padding: 0 6px; color: inherit; font-size: 11px; }
     .hub-btn.mode-action svg { width: 14px; height: 14px; }
     .hub-btn.mode-action:disabled { opacity: .5; }
     .hub-btn:hover {
@@ -110,10 +118,9 @@ window.addEventListener('DOMContentLoaded', () => {
     <button class="hub-btn mode-action" id="zero-mode" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
         ${mode === 'cloud'
-          ? '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>'
-          : '<path d="M7 18h11a4 4 0 0 0 .5-8A6 6 0 0 0 7 10a4 4 0 0 0 0 8Z"/>'}
+          ? '<path d="M7 18h11a4 4 0 0 0 .5-8A6 6 0 0 0 7 10a4 4 0 0 0 0 8Z"/>'
+          : '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>'}
       </svg>
-      ${mode === 'cloud' ? 'Local' : 'Cloud'}
     </button>
     <button class="hub-btn" id="zero-pin" title="Fixar no topo">
       <svg width="11" height="11" viewBox="0 0 24 24" fill="none">
@@ -139,6 +146,15 @@ window.addEventListener('DOMContentLoaded', () => {
   `;
 
   document.body.appendChild(hub);
+  // O hub é o fallback da faixa de título: começa escondido e só aparece
+  // quando o processo principal diz que a faixa está fora (fullscreen ou
+  // janela estreita). Sem resposta do main, aparece (comportamento antigo).
+  hub.classList.add('hub-hidden');
+  const setHubVisible = (visible) => { hub.classList.toggle('hub-hidden', !visible); };
+  ipcRenderer.invoke('thinkiac:get-titlebar-state')
+    .then((state) => { setHubVisible(!state?.titlebarVisible); })
+    .catch(() => { setHubVisible(true); });
+  ipcRenderer.on('thinkiac:titlebar-state', (_event, state) => { setHubVisible(!state?.titlebarVisible); });
   const modeButton = hub.querySelector('#zero-mode');
   modeButton.title = mode === 'cloud' ? 'Mudar para o modo local' : 'Mudar para o Cloud';
   modeButton.addEventListener('click', async () => {

@@ -27,30 +27,51 @@
     .wrap {
       display: grid;
       justify-items: center;
-      gap: 24px;
+      gap: 14px;
+      padding: 0 24px;
     }
     .sigma {
       display: grid;
       overflow: hidden;
-      font: 500 clamp(88px, 19vmin, 144px)/1 var(--tk-font);
+      /* Sigma pequeno e subtil: antes era clamp(88px, 19vmin, 144px). */
+      font: 500 clamp(44px, 9vmin, 64px)/1 var(--tk-font);
+      opacity: .8;
     }
     .glyph { grid-area: 1 / 1; }
-    .track { opacity: .2; }
+    .track { opacity: .12; }
     .mask {
       overflow: hidden;
-      animation: fill-up 1800ms ease-in-out infinite alternate;
+      animation: fill-up 3000ms ease-in-out infinite alternate;
     }
     .fill {
       display: block;
-      animation: keep-glyph 1800ms ease-in-out infinite alternate;
+      animation: keep-glyph 3000ms ease-in-out infinite alternate;
+    }
+    .step {
+      min-height: 1.4em;
+      margin: 0;
+      font: 500 13px/1.4 var(--tk-font);
+      color: var(--tk-text);
+      opacity: .6;
+      text-align: center;
+      letter-spacing: .04em;
     }
     .status {
       min-height: 1.4em;
       margin: 0;
       font: 500 15px/1.4 var(--tk-font);
       color: var(--tk-text);
-      opacity: .75;
+      opacity: .85;
       text-align: center;
+    }
+    .phrase {
+      min-height: 1.4em;
+      margin: 0;
+      font: 500 13px/1.4 var(--tk-font);
+      color: var(--tk-text);
+      opacity: .45;
+      text-align: center;
+      transition: opacity 400ms ease-out;
     }
     .cancel {
       font: 500 14px/1 var(--tk-font);
@@ -83,7 +104,9 @@
       <span class="glyph track" aria-hidden="true">Σ</span>
       <span class="glyph mask" aria-hidden="true"><span class="fill">Σ</span></span>
     </div>
+    <p class="step" id="step"></p>
     <p class="status" id="status"></p>
+    <p class="phrase" id="phrase"></p>
     <button class="cancel" id="cancel" type="button" hidden>Cancelar</button>
   </main>
   <script type="module" src="./splash.mjs"></script>
