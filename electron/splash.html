@@ -2,7 +2,7 @@
 <html lang="pt-BR" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'self'">
   <title>ThinkIac</title>
   <style>
     @font-face {
@@ -24,6 +24,11 @@
       color: var(--tk-text);
       background: var(--tk-bg);
     }
+    .wrap {
+      display: grid;
+      justify-items: center;
+      gap: 24px;
+    }
     .sigma {
       display: grid;
       overflow: hidden;
@@ -39,6 +44,26 @@
       display: block;
       animation: keep-glyph 1800ms ease-in-out infinite alternate;
     }
+    .status {
+      min-height: 1.4em;
+      margin: 0;
+      font: 500 15px/1.4 var(--tk-font);
+      color: var(--tk-text);
+      opacity: .75;
+      text-align: center;
+    }
+    .cancel {
+      font: 500 14px/1 var(--tk-font);
+      color: var(--tk-text);
+      background: transparent;
+      border: 1px solid currentColor;
+      border-radius: 999px;
+      padding: 10px 22px;
+      cursor: pointer;
+      opacity: .8;
+    }
+    .cancel:hover { opacity: 1; }
+    .cancel:disabled { opacity: .4; cursor: default; }
     @keyframes fill-up {
       from { transform: translateY(100%); }
       to { transform: translateY(0%); }
@@ -53,9 +78,14 @@
   </style>
 </head>
 <body>
-  <div class="sigma" role="status" aria-label="Carregando ThinkIac">
-    <span class="glyph track" aria-hidden="true">Σ</span>
-    <span class="glyph mask" aria-hidden="true"><span class="fill">Σ</span></span>
-  </div>
+  <main class="wrap">
+    <div class="sigma" role="status" aria-label="Carregando ThinkIac">
+      <span class="glyph track" aria-hidden="true">Σ</span>
+      <span class="glyph mask" aria-hidden="true"><span class="fill">Σ</span></span>
+    </div>
+    <p class="status" id="status"></p>
+    <button class="cancel" id="cancel" type="button" hidden>Cancelar</button>
+  </main>
+  <script type="module" src="./splash.mjs"></script>
 </body>
 </html>
