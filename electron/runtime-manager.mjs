@@ -25,6 +25,18 @@ export function resolveReadyTimeout({ coldBoot } = {}) {
   return UNKNOWN_BOOT_TIMEOUT_MS
 }
 
+// Progresso do boot em fases que o Desktop conhece — a splash mostra
+// "Instalando Runtime local (n/5)". Total fixo (5); as fases que não se
+// aplicam a uma corrida (ex.: download quando o Runtime já está instalado)
+// simplesmente não são emitidas. O contador 1/20 por pacote NÃO existe
+// aqui: a instalação dos pacotes acontece dentro do Runtime e o Desktop
+// não a vê — isso exigiria marcadores de log no Runtime.
+export const BOOT_TOTAL_PHASES = 5
+
+function progress(step, message) {
+  return { step, total: BOOT_TOTAL_PHASES, message }
+}
+
 function assert(condition, message) {
   if (!condition) throw new Error(message)
 }
@@ -54,7 +66,7 @@ export async function fetchJson(url) {
 }
 
 export async function latestRuntimeRelease(onProgress) {
-  onProgress('Consultando a release mais atual do ThinkIac…')
+  onProgress(progress(1, 'Consultando a release mais atual do ThinkIac…'))
   let issue
   for (let page = 1; ; page++) {
     const releases = await fetchJson(`${RELEASES_URL}?per_page=30&page=${page}`)
@@ -112,7 +124,7 @@ async function installedRuntime(directory, runtime) {
 export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {} }) {
   const runtimeRoot = join(rootDir, 'runtime')
   await mkdir(runtimeRoot, { recursive: true })
-  onProgress('Verificando Runtime local…')
+  onProgress(progress(1, 'Verificando Runtime local…'))
   const manifestPath = bundledDir && join(bundledDir, 'runtime-manifest.json')
   const bundledManifest = manifestPath && existsSync(manifestPath)
     ? JSON.parse(await readFile(manifestPath, 'utf8')) : null
@@ -141,11 +153,12 @@ export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {}
   const archive = bundledManifest ? join(bundledDir, runtime.platform.asset) : join(staging, 'runtime.zip')
   try {
     if (!bundledManifest) {
-      onProgress('Baixando Runtime verificado…')
+      onProgress(progress(2, 'Baixando Runtime verificado…'))
       await download(archiveUrl, archive)
     }
+    onProgress(progress(3, 'Verificando integridade do Runtime…'))
     assert((await sha256(archive)).toLowerCase() === runtime.platform.sha256.toLowerCase(), 'A verificação SHA-256 do Runtime falhou.')
-    onProgress('Extraindo Runtime local…')
+    onProgress(progress(4, 'Extraindo Runtime local…'))
     await extract(archive, { dir: staging })
     const extracted = join(staging, 'thinkiac-runtime')
     assert(isInside(staging, extracted) && hasRuntimeFiles(extracted, runtime), 'O ZIP do Runtime está incompleto.')
@@ -184,21 +197,37 @@ export async function openRuntimeLog(logDir, { maxBytes = RUNTIME_LOG_MAX_BYTES 
   return { path, stream }
 }
 
-export function startRuntime({ directory, runtime, port, mcpPort, dataDir, logStream }) {
+// Ambiente do processo do Runtime, separado para ser testável sem spawn.
+export function buildRuntimeEnv({ port, mcpPort, dataDir, profileFile, initialAdmin }) {
+  return {
+    ...process.env,
+    PORT: String(port),
+    HOST: '127.0.0.1',
+    MCP_HOST: '127.0.0.1',
+    ...(mcpPort && { MCP_PORT: String(mcpPort) }),
+    MCP_ALLOW_REMOTE: '0',
+    THINKIAC_DESKTOP: '1',
+    THINKIAC_DATA_DIR: dataDir,
+    LOGOS_DATA_DIR: dataDir,
+    // O perfil é um caminho de ficheiro (o launcher resolve o lock pelo
+    // caminho do manifesto: profile.json -> profile.lock.json).
+    ...(profileFile ? { THINKIAC_PROFILE: profileFile } : {}),
+    // O admin inicial só nasce no primeiro boot do perfil: o
+    // provisionInitialAdmin do auth só cria se ainda não houver admin.
+    ...(initialAdmin ? {
+      INITIAL_AUTH_USER: initialAdmin.username,
+      INITIAL_AUTH_EMAIL: initialAdmin.email,
+      INITIAL_AUTH_PASSWORD: initialAdmin.password,
+      INITIAL_AUTH_NAME: initialAdmin.name || initialAdmin.username,
+    } : {}),
+  }
+}
+
+export function startRuntime({ directory, runtime, port, mcpPort, dataDir, logStream, profileFile, initialAdmin }) {
   const entrypoint = join(directory, runtime.entrypoint)
   const child = spawn(join(directory, runtime.platform.nodeEntrypoint), [entrypoint], {
     cwd: directory,
-    env: {
-      ...process.env,
-      PORT: String(port),
-      HOST: '127.0.0.1',
-      MCP_HOST: '127.0.0.1',
-      ...(mcpPort && { MCP_PORT: String(mcpPort) }),
-      MCP_ALLOW_REMOTE: '0',
-      THINKIAC_DESKTOP: '1',
-      THINKIAC_DATA_DIR: dataDir,
-      LOGOS_DATA_DIR: dataDir,
-    },
+    env: buildRuntimeEnv({ port, mcpPort, dataDir, profileFile, initialAdmin }),
     stdio: 'pipe',
     windowsHide: true
   })
@@ -225,7 +254,7 @@ export async function waitForReady({ port, readinessPath, child, timeoutMs = UNK
   const { signal } = controller
   try {
     if (child && (child.exitCode !== null || child.signalCode !== null)) onExit(child.exitCode, child.signalCode)
-    onProgress('Aguardando o Runtime local responder…')
+    onProgress(progress(5, 'Aguardando o Runtime local responder…'))
     for (;;) {
       signal.throwIfAborted()
       try {
