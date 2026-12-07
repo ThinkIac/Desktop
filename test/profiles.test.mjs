@@ -68,7 +68,7 @@ test('validateAdmin devolve o erro por campo', () => {
 test('slugify tira acentos e gera um nome de manifesto válido', () => {
   assert.equal(slugifyProfileName('Trabalho João'), 'trabalho-joao')
   assert.equal(slugifyProfileName('Café & Cia!'), 'cafe-cia')
-  assert.equal(slugifyProfileName('  '), 'perfil')
+  assert.equal(slugifyProfileName('  '), 'profile')
   assert.match(slugifyProfileName('Meu Perfil 2'), /^[\w-]+$/)
   assert.equal(slugifyProfileName('a'.repeat(100)).length <= 63, true)
 })
@@ -118,7 +118,7 @@ test('rejeita nomes de perfil duplicados', async (t) => {
     admin: { username: 'joao', email: 'joao@exemplo.com', password: 'uma senha longa' },
   }
   await createProfile(input)
-  await assert.rejects(createProfile({ ...input, admin: { ...input.admin, username: 'maria', email: 'maria@exemplo.com' } }), /Já existe um perfil/)
+  await assert.rejects(createProfile({ ...input, admin: { ...input.admin, username: 'maria', email: 'maria@exemplo.com' } }), /already exists/)
 })
 
 test('falha a criação quando a criptografia do sistema não está disponível', async (t) => {
@@ -129,12 +129,12 @@ test('falha a criação quando a criptografia do sistema não está disponível'
     name: 'Trabalho',
     base: 'default',
     admin: { username: 'joao', email: 'joao@exemplo.com', password: 'uma senha longa' },
-  }), /criptografia do sistema/)
-  assert.deepEqual(await loadProfiles(userData), { version: 1, profiles: [] })
+  }), /System encryption is not available/)
+  assert.deepEqual(await loadProfiles(userData), { version: 1, profiles: [], blueprints: [] })
 })
 
 test('encryptAdminPassword falha sem safeStorage', () => {
-  assert.throws(() => encryptAdminPassword(unavailableSafeStorage, 'uma senha longa'), /criptografia do sistema/)
+  assert.throws(() => encryptAdminPassword(unavailableSafeStorage, 'uma senha longa'), /System encryption is not available/)
 })
 
 test('markProfileUsed e removeProfileRecord', async (t) => {
@@ -192,6 +192,6 @@ test('ensureProfileManifest falha sem o perfil base no Runtime', async (t) => {
   const userData = await tempUserData(t)
   await assert.rejects(
     ensureProfileManifest({ installedDir: join(userData, 'vazio'), rootDir: join(userData, 'p'), slug: 'x' }),
-    /não traz profiles\/default\.json/,
+    /does not include profiles\/default\.json/,
   )
 })
