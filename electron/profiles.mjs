@@ -258,6 +258,27 @@ export function decryptAdminPassword(safeStorage, encrypted) {
   return safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
 }
 
+// Returns a copy of the profile record with the stored admin password
+// replaced by the encrypted new password. Pure except for the injected
+// safeStorage encryption, so it is unit-testable. Used after a successful
+// POST /auth/change-password so the stored copy stays in sync with the
+// runtime (a password change revokes every session, and the Desktop logs
+// in with the stored password).
+export function profileWithNewAdminPassword(profile, safeStorage, newPassword) {
+  const checked = validatePassword(newPassword)
+  if (!checked.valid) throw new Error(checked.reason)
+  return { ...profile, adminPasswordEncrypted: encryptAdminPassword(safeStorage, newPassword) }
+}
+
+export async function updateStoredAdminPassword({ userDataDir, safeStorage, id, newPassword }) {
+  const store = await loadProfiles(userDataDir)
+  const index = store.profiles.findIndex((item) => item.id === id)
+  if (index === -1) return null
+  store.profiles[index] = profileWithNewAdminPassword(store.profiles[index], safeStorage, newPassword)
+  await saveProfiles(userDataDir, store)
+  return store.profiles[index]
+}
+
 function insertProfileRecord(store, { name, base, admin, adminPasswordEncrypted }) {
   const record = {
     id: randomUUID(),
@@ -520,3 +541,4 @@ export async function ensureProfileManifest({ installedDir, rootDir, slug }) {
   await writeFile(lockFile, lock)
   return { profileFile, lockFile }
 }
+

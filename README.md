@@ -84,16 +84,21 @@ keeps its page and session while the app is open.
 
 ## Resetting the admin password
 
-The dashboard has a "Reset password" button with the contract ready
-(validation + IPC), but the current runtime does not expose password
-change: there is no HTTP route (`POST /auth/update-user` only accepts
-name, email, username and role) and no CLI command (`bin/think.js`
-only has `engineer:*`, `start`, `profile:install` and
-`profile:update`). `manageUserCommand` exists and is tested in the auth
-package, but it has no external invocation path. Exposing the command
-in ThinkIac/auth is the remaining step before the Desktop can call it
-with the profile runtime running. Until then the button returns a
-clear error explaining this instead of failing silently.
+The dashboard has a "Reset password" button. It works only while the
+profile runtime is running, and only if that runtime includes the
+password change from ThinkIac/auth#1 (`POST /auth/change-password`).
+The Desktop logs in with the stored admin credentials, calls
+`POST /auth/change-password` with the stored password as the current
+password and the new password (at least 12 characters), then updates
+the stored copy with `safeStorage` so the next login uses the new one.
+
+Changing the password revokes all of the user's sessions, including
+the current one — log in again with the new password. If the profile
+is not running, the button asks you to start it first; if the runtime
+is too old to have the route, it says to update the runtime instead of
+failing silently. The runtime side is generic, not Desktop-exclusive:
+any authenticated client can call the same route, and the runtime
+also exposes a `change-password` package command.
 
 ## Integration with views
 
@@ -154,3 +159,4 @@ npm ci
 node scripts/prepare-runtime-bundle.mjs runtime-bundle
 npm run build:win
 ```
+

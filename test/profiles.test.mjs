@@ -11,9 +11,11 @@ import {
   ensureProfileManifest,
   loadProfiles,
   markProfileUsed,
+  profileWithNewAdminPassword,
   removeProfileRecord,
   slugifyProfileName,
   uniqueSlug,
+  updateStoredAdminPassword,
   validateAdmin,
   validatePassword,
   validateProfileName,
@@ -195,3 +197,33 @@ test('ensureProfileManifest falha sem o perfil base no Runtime', async (t) => {
     /does not include profiles\/default\.json/,
   )
 })
+
+test('profileWithNewAdminPassword replaces the stored password, encrypted', () => {
+  const record = { id: '1', name: 'Trabalho', adminPasswordEncrypted: 'old' }
+  const updated = profileWithNewAdminPassword(record, fakeSafeStorage, 'a new long password')
+  assert.equal(updated.id, '1')
+  assert.equal(updated.name, 'Trabalho')
+  assert.notEqual(updated.adminPasswordEncrypted, 'old')
+  assert.equal(decryptAdminPassword(fakeSafeStorage, updated.adminPasswordEncrypted), 'a new long password')
+  assert.equal(record.adminPasswordEncrypted, 'old', 'the original record is not mutated')
+  assert.throws(() => profileWithNewAdminPassword(record, fakeSafeStorage, 'short'), /at least 12 characters/)
+})
+
+test('updateStoredAdminPassword persists the new encrypted password', async (t) => {
+  const userData = await tempUserData(t)
+  const record = await createProfile({
+    userDataDir: userData,
+    safeStorage: fakeSafeStorage,
+    name: 'Trabalho',
+    base: 'default',
+    admin: { username: 'joao', email: 'joao@exemplo.com', password: 'uma senha longa' },
+  })
+  const updated = await updateStoredAdminPassword({ userDataDir: userData, safeStorage: fakeSafeStorage, id: record.id, newPassword: 'a new long password' })
+  assert.equal(updated.id, record.id)
+  assert.equal(decryptAdminPassword(fakeSafeStorage, updated.adminPasswordEncrypted), 'a new long password')
+  const raw = await readFile(join(userData, 'profiles.json'), 'utf8')
+  assert.ok(!raw.includes('a new long password'), 'the new password must not be stored in plain text')
+  assert.equal((await loadProfiles(userData)).profiles[0].adminPasswordEncrypted, updated.adminPasswordEncrypted)
+  assert.equal(await updateStoredAdminPassword({ userDataDir: userData, safeStorage: fakeSafeStorage, id: 'missing', newPassword: 'a new long password' }), null)
+})
+

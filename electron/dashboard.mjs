@@ -153,7 +153,7 @@ function profileDetail(profile) {
   </div>
   <p class="result" data-update-result hidden></p>
   <div class="reset-form" data-reset-form hidden>
-    <p class="note">The new password must be at least 12 characters. Changing it invalidates the user's sessions.</p>
+    <p class="note">The profile must be running. The new password must be at least 12 characters. Changing it invalidates all sessions — you will need to log in again with the new password.</p>
     <div class="field">
       <label>New password</label>
       <input type="password" data-reset-password autocomplete="new-password" placeholder="New admin password">
@@ -524,7 +524,7 @@ detailEl.addEventListener('click', async (event) => {
       const result = await window.dashboard.resetPassword(id, password)
       if (result?.ok) {
         resetResult.className = 'result ok'
-        resetResult.textContent = 'Password reset. The user sessions were invalidated.'
+        resetResult.textContent = result.message || 'Password reset. The user sessions were invalidated.'
         detailEl.querySelector('[data-reset-password]').value = ''
         detailEl.querySelector('[data-reset-password-confirm]').value = ''
       } else {
@@ -543,3 +543,4 @@ detailEl.addEventListener('click', async (event) => {
 
 toggleAdminFields()
 refresh()
+

@@ -28,6 +28,7 @@ import {
   removeProfileDir,
   removeProfileRecord,
   saveBlueprint,
+  updateStoredAdminPassword,
   validateExportMetadata,
   validatePassword,
 } from './profiles.mjs'
@@ -257,6 +258,76 @@ async function getPrimaryUser(profileId) {
     console.warn(`Could not confirm the primary user of profile "${profile.name}": ${error.message}`)
     return stored
   }
+}
+
+// --- Reset the admin password (Desktop issue #9, ThinkIac/auth#1) ---------
+// Calls POST /auth/change-password on the running profile runtime, using
+// the stored admin password as the current password (self-service). The
+// runtime revokes every session of the user, so after a successful change
+// the stored copy is updated and the user must log in again. The profile
+// must be running: this never starts a runtime just for a password change.
+async function resetAdminPassword(id, newPassword) {
+  const profile = findProfile(id)
+  if (!profile) return { ok: false, error: 'Local profile not found.' }
+  const runtime = localRuntimes.get(id)
+  if (!runtime?.origin) {
+    return { ok: false, error: 'Start the profile first: the admin password can only be changed while the profile runtime is running.' }
+  }
+  let currentPassword
+  try {
+    currentPassword = decryptAdminPassword(safeStorage, profile.adminPasswordEncrypted)
+  } catch (error) {
+    return { ok: false, error: `Could not read the stored admin password: ${error.message}` }
+  }
+  try {
+    const login = await fetch(`${runtime.origin}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: profile.adminEmail, password: currentPassword }),
+    })
+    if (!login.ok) {
+      return { ok: false, error: 'Could not log in with the stored admin password. Open the profile and check the admin credentials, then try again.' }
+    }
+    const cookie = login.headers.get('set-cookie')
+    if (!cookie) return { ok: false, error: 'The runtime did not return a session. Try again.' }
+    const response = await fetch(`${runtime.origin}/auth/change-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie.split(';')[0] },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    })
+    if (response.status === 404 || response.status === 405) {
+      return {
+        ok: false,
+        error: 'This profile runtime is too old to change passwords: update the runtime to a version that includes the password change (ThinkIac/auth#1).',
+      }
+    }
+    if (!response.ok) {
+      return { ok: false, error: await changePasswordError(response) }
+    }
+    await updateStoredAdminPassword({ userDataDir: userDataDir(), safeStorage, id, newPassword })
+    profilesStore = await loadProfiles(userDataDir())
+    notifyDashboardProfiles()
+    return {
+      ok: true,
+      message: 'Password changed. All sessions were revoked — log in again with the new password.',
+    }
+  } catch (error) {
+    return { ok: false, error: `Could not reach the profile runtime: ${error.message}` }
+  }
+}
+
+async function changePasswordError(response) {
+  let detail = ''
+  try {
+    const body = await response.json()
+    detail = body?.error || body?.message || ''
+  } catch {
+    try { detail = (await response.text()).slice(0, 200) } catch {}
+  }
+  if (response.status === 400) return detail || 'The new password was rejected by the runtime. It must be at least 12 characters.'
+  if (response.status === 401) return 'Not logged in. Open the profile and log in, then try again.'
+  if (response.status === 403) return 'You do not have permission to change this password.'
+  return detail || `The runtime refused the password change (${response.status}).`
 }
 
 // --- Profile detail (issue #6) ---------------------------------------------
@@ -1161,22 +1232,10 @@ function registerDashboardControls() {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     const checked = validatePassword(newPassword)
     if (!checked.valid) return { ok: false, error: checked.reason }
-    const profile = findProfile(id)
-    if (!profile) return { ok: false, error: 'Local profile not found.' }
-    // KNOWN LIMITATION (ThinkIac/auth, main 12ba2a2e): there is no HTTP
-    // password-change route — POST /auth/update-user only accepts name,
-    // email, username and role — and no CLI command in the runtime
-    // (bin/think.js only has engineer:*, start, profile:install and
-    // profile:update). manageUserCommand(db, 'update',
-    // { AUTH_USER_ID, AUTH_USER_PASSWORD }) exists and is tested in the
-    // auth package (it revokes sessions on password change), but it has no
-    // external invocation path today. The button keeps its contract ready
-    // (validation + IPC); exposing the command in ThinkIac/auth is the
-    // remaining step before the Desktop can call it.
-    return {
-      ok: false,
-      error: 'The current runtime does not expose password change: there is no HTTP route or CLI command for it.',
-      followUp: 'Follow-up: expose manageUserCommand via an admin route or a "think user:update" command in ThinkIac/auth; then the Desktop can call it with the profile runtime running.',
+    try {
+      return await resetAdminPassword(id, newPassword)
+    } catch (error) {
+      return { ok: false, error: error.message }
     }
   })
 }
@@ -1237,3 +1296,4 @@ if (app.requestSingleInstanceLock()) {
 } else {
   app.quit()
 }
+
