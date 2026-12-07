@@ -85,7 +85,7 @@ test('waitForReady emite a fase 5/5 enquanto aguarda', async (t) => {
     port: server.address().port, readinessPath: '/__ready', timeoutMs: 2_000,
     onProgress: (progress) => { seen.push(progress) },
   })
-  assert.deepEqual(seen, [{ step: 5, total: 5, message: 'Aguardando o Runtime local responder…' }])
+  assert.deepEqual(seen, [{ step: 5, total: 5, message: 'Waiting for the local runtime to respond…' }])
 })
 
 test('buildRuntimeEnv passa o perfil e o admin inicial só quando existem', () => {
@@ -223,7 +223,7 @@ test('rotaciona o log do runtime quando passa do limite', async (t) => {
   await new Promise((resolve) => stream.end(resolve))
   const content = await readFile(path, 'utf8')
   assert.ok(content.endsWith('novo\n'))
-  assert.match(content, /log do Runtime local/)
+  assert.match(content, /local runtime log/)
 })
 
 test('anexa ao log do runtime sem rotacionar quando está abaixo do limite', async (t) => {
