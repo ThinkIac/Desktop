@@ -33,6 +33,11 @@ contextBridge.exposeInMainWorld('dashboard', {
   deleteBlueprint: (id) => ipcRenderer.invoke('dashboard:delete-blueprint', id),
   checkRuntimeUpdate: (id) => ipcRenderer.invoke('dashboard:check-runtime-update', id),
   updateRuntime: (id) => ipcRenderer.invoke('dashboard:update-runtime', id),
+  getAppUpdateStatus: () => ipcRenderer.invoke('dashboard:app-update-status'),
+  checkAppUpdate: () => ipcRenderer.invoke('dashboard:app-update-check'),
+  downloadAppUpdate: () => ipcRenderer.invoke('dashboard:app-update-download'),
+  restartToUpdate: () => ipcRenderer.invoke('dashboard:app-update-restart'),
+  onAppUpdate: (callback) => ipcRenderer.on('dashboard:app-update', (_event, state) => callback(state)),
   onProfilesChanged: (callback) => ipcRenderer.on('dashboard:profiles-changed', (_event, data) => callback(data)),
   onShowCreate: (callback) => ipcRenderer.on('dashboard:show-create', () => callback()),
 })

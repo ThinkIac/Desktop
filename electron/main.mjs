@@ -1,5 +1,7 @@
 import { app, BaseWindow, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell, WebContentsView } from 'electron'
 import { createServer } from 'node:net'
+import { autoUpdater } from 'electron-updater'
+import { createAppUpdater } from './app-update.mjs'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -52,6 +54,7 @@ let pendingDashboardCreate = false
 const windows = new Map()
 // profileId -> { child, origin, logPath, port, profile }
 const localRuntimes = new Map()
+let appUpdater = null
 // Start progress and failures, so the dashboard can show them: starting
 // a local environment takes minutes on first boot, and until this was
 // tracked the dashboard showed nothing at all while it booted — Start
@@ -1700,6 +1703,37 @@ function registerDashboardControls() {
       return { ok: false, error: error.message }
     }
   })
+  // App self-update (electron-updater): the app's own releases, distinct
+  // from "Update runtime", which updates a profile's runtime.
+  ipcMain.handle('dashboard:app-update-status', (event) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    return { ok: true, ...appUpdaterState() }
+  })
+  ipcMain.handle('dashboard:app-update-check', async (event) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    if (!appUpdater) return { ok: false, error: 'Self-update is not available.' }
+    return { ok: true, ...(await appUpdater.check()) }
+  })
+  ipcMain.handle('dashboard:app-update-download', async (event) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    if (!appUpdater) return { ok: false, error: 'Self-update is not available.' }
+    return { ok: true, ...(await appUpdater.download()) }
+  })
+  ipcMain.handle('dashboard:app-update-restart', (event) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    if (!appUpdater) return { ok: false, error: 'Self-update is not available.' }
+    return { ok: true, ...appUpdater.restart() }
+  })
+}
+
+function appUpdaterState() {
+  return appUpdater
+    ? appUpdater.getState()
+    : { status: 'unavailable', currentVersion: app.getVersion(), latestVersion: null, percent: 0, error: 'Self-update is not available.' }
+}
+
+function pushAppUpdateState() {
+  try { dashboardWin?.webContents.send('dashboard:app-update', appUpdaterState()) } catch {}
 }
 
 function receiveLink(url) {
@@ -1748,6 +1782,13 @@ if (app.requestSingleInstanceLock()) {
     cloud.registrarProtocolo()
     registerWindowControls()
     registerDashboardControls()
+    appUpdater = createAppUpdater({
+      autoUpdater,
+      isPackaged: app.isPackaged,
+      currentVersion: app.getVersion(),
+      onState: () => pushAppUpdateState(),
+    })
+    appUpdater.startAutoCheck()
     updateMenu()
     const link = pendingLink ?? cloud.deepLinkDeArgv(process.argv)
     if (!link || !cloud.tratarDeepLink(link)) {

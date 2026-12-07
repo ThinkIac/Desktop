@@ -12,6 +12,7 @@ const createPanel = document.getElementById('create-panel')
 const createError = document.getElementById('create-error')
 const showCreateButton = document.getElementById('show-create')
 const importButton = document.getElementById('import-profile')
+const appUpdateEl = document.getElementById('app-update')
 const createSubmit = document.getElementById('create-submit')
 const createCancel = document.getElementById('create-cancel')
 const cloudToggle = document.getElementById('cloud-toggle')
@@ -493,6 +494,78 @@ importButton.addEventListener('click', async () => {
   }
 })
 window.dashboard.onShowCreate(() => showCreate())
+// App self-update footer: driven by the state pushed from the main
+// process (and a one-time fetch at startup). This is the app's own update,
+// distinct from "Update runtime" in the environment detail.
+let appUpdateState = { status: 'idle', currentVersion: '', latestVersion: null, percent: 0, error: null }
+
+function renderAppUpdate() {
+  const state = appUpdateState
+  const version = state.currentVersion ? `App v${state.currentVersion}` : 'App'
+  let line = ''
+  let actions = ''
+  if (state.status === 'checking') {
+    line = 'Checking for updates…'
+  } else if (state.status === 'up-to-date') {
+    line = 'App is up to date.'
+    actions = '<button type="button" data-app-update="check">Check for updates</button>'
+  } else if (state.status === 'available') {
+    line = `Update available: v${state.latestVersion || ''}`
+    actions = '<button type="button" class="primary" data-app-update="download">Download</button>'
+  } else if (state.status === 'downloading') {
+    line = `Downloading… ${state.percent}%`
+    actions = `<div class="app-update-bar"><div class="app-update-fill" style="width: ${state.percent}%"></div></div>`
+  } else if (state.status === 'downloaded') {
+    line = `Update ready: v${state.latestVersion || ''}`
+    actions = '<button type="button" class="primary" data-app-update="restart">Update and restart</button>'
+  } else if (state.status === 'error') {
+    line = state.error || 'Update check failed.'
+    actions = '<button type="button" data-app-update="check">Try again</button>'
+  } else if (state.status === 'unavailable') {
+    line = state.error || 'Self-update is only available in the installed app.'
+  } else {
+    line = 'Check for app updates.'
+    actions = '<button type="button" data-app-update="check">Check for updates</button>'
+  }
+  appUpdateEl.innerHTML = `<div class="app-update-top"><span class="app-update-version">${version}</span><span class="app-update-state">${line}</span></div>${actions ? `<div class="app-update-actions">${actions}</div>` : ''}`
+}
+
+async function refreshAppUpdate() {
+  try {
+    const result = await window.dashboard.getAppUpdateStatus()
+    if (result?.ok) {
+      appUpdateState = result
+      renderAppUpdate()
+    }
+  } catch {}
+}
+
+appUpdateEl.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-app-update]')
+  if (!button || button.disabled) return
+  button.disabled = true
+  try {
+    const action = button.dataset.appUpdate
+    const result = action === 'check'
+      ? await window.dashboard.checkAppUpdate()
+      : action === 'download'
+        ? await window.dashboard.downloadAppUpdate()
+        : await window.dashboard.restartToUpdate()
+    if (result?.ok) {
+      appUpdateState = result
+      renderAppUpdate()
+    }
+  } catch {}
+  button.disabled = false
+})
+
+renderAppUpdate()
+void refreshAppUpdate()
+window.dashboard.onAppUpdate((state) => {
+  appUpdateState = state
+  renderAppUpdate()
+})
+
 window.dashboard.onProfilesChanged(() => { refresh() })
 
 document.querySelector('.sidebar').addEventListener('click', (event) => {
