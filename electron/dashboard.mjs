@@ -4,6 +4,8 @@
 // inline Lucide (https://lucide.dev) paths — stroke only, 24x24 grid.
 // Creating a local environment is one click by default; the admin can be
 // set manually instead. A cloud environment is a validated ThinkIac link.
+import { filterPackages, packageInitial, paginatePackages, resolvePackageIcon } from './packages.mjs'
+
 const environmentListEl = document.getElementById('environment-list')
 const detailEl = document.getElementById('detail')
 const createPanel = document.getElementById('create-panel')
@@ -48,6 +50,14 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
   package: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+  more: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  terminal: '<path d="m4 17 6-6-6-6M12 19h8"/>',
+  settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1-1-1.74l.15-.09a2 2 0 0 1 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2Z"/><circle cx="12" cy="12" r="3"/>',
+  layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
+  code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
+  workflow: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h2"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
+  calendar: '<path d="M8 2v4M16 2v4M3 10h18"/><rect width="18" height="18" x="3" y="4" rx="2"/>',
+  folderOpen: '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.27 10h11.46a2 2 0 0 1 1.81 2.85l-1.17 2.7A2 2 0 0 1 19.54 17H6.46a2 2 0 0 1-1.81-2.85Z"/><path d="M6 14V4a2 2 0 0 1 2-2h4l2 3h4a2 2 0 0 1 2 2v3"/>',
 }
 
 function icon(name, size = 15) {
@@ -59,12 +69,16 @@ let blueprints = []
 let selected = 'cloud' // 'cloud' | environment id | 'create'
 let lastCreatedProfileId = null
 let resetOpen = false
+let moreMenuOpen = false
 const dismissedStartErrors = new Set()
 // Per-environment packages (ThinkIac/pkgmgr): the runtime's own
 // package list for the selected environment, loaded lazily while it
 // is running. Kept per environment id so switching back restores the
 // last known list without refetching.
 const packagesByEnv = new Map()
+// Package icons that failed to load (key `${envId}:${name}`): render the
+// initial letter instead of retrying the broken image on every render.
+const failedPackageIcons = new Set()
 
 const esc = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -165,16 +179,26 @@ function localDetail(env) {
   <p class="eyebrow">Environment</p>
   <h1>${esc(env.name)} ${status}</h1>
   <p class="subtitle">base <code>${esc(env.base)}</code> · ${esc(formatLastUsed(env.lastUsedAt))}</p>
-  ${startError ? `<div class="banner error"><span class="banner-text">Could not start: ${esc(startError.message)}${startError.logPath ? `<br><code>${esc(startError.logPath)}</code>` : ''}</span><button type="button" data-action="open-log">View logs</button><button type="button" data-action="dismiss-start-error" aria-label="Dismiss">${icon('x')}</button></div>` : ''}
   <div class="actions">
     <button type="button" class="primary" data-action="open">${icon('play')} ${running ? 'Open' : 'Start'}</button>
     ${running ? `<button type="button" data-action="stop">${icon('square')} Stop</button><button type="button" data-action="restart">${icon('rotateCw')} Restart</button>` : ''}
     <button type="button" class="danger" data-action="delete">${icon('trash')} Delete</button>
+    <button type="button" data-action="open-log">${icon('fileText')} Logs</button>
+    <button type="button" data-action="open-folder">${icon('folder')} Workspace</button>
+    <span class="menu-wrap">
+      <button type="button" class="icon-btn" data-action="toggle-more" aria-haspopup="true" aria-expanded="${moreMenuOpen}" aria-label="More actions">${icon('more')}</button>
+      <span class="menu" data-more-menu ${moreMenuOpen ? '' : 'hidden'}>
+        <button type="button" data-action="save-blueprint">${icon('bookmark')} Save as Blueprint</button>
+        <button type="button" data-action="clone">${icon('copy')} Clone</button>
+        <button type="button" data-action="export">${icon('download')} Export</button>
+      </span>
+    </span>
   </div>
   ${starting ? `<div class="banner progress"><span class="spinner"></span><span class="banner-text">Starting… ${starting.step && starting.total ? `(${starting.step}/${starting.total}) ` : ''}${esc(starting.message || '')} The first start can take a few minutes.</span></div>` : ''}
+  ${startError ? `<div class="banner error"><span class="banner-text">Could not start: ${esc(startError.message)}${startError.logPath ? `<br><code>${esc(startError.logPath)}</code>` : ''}</span><button type="button" data-action="open-log">View logs</button><button type="button" data-action="dismiss-start-error" aria-label="Dismiss">${icon('x')}</button></div>` : ''}
   <p class="section-title">Overview</p>
   <div class="info">
-    <div class="info-row"><span class="label">Local URL</span><span class="value">${env.localUrl ? `<code>${esc(env.localUrl)}</code> <button type="button" data-action="copy-url" data-value="${esc(env.localUrl)}">${icon('copy')} Copy</button>` : 'Not started yet'}</span></div>
+    <div class="info-row"><span class="label">Local URL</span><span class="value">${env.localUrl ? `<code>${esc(env.localUrl)}</code> <button type="button" data-action="copy-url" data-value="${esc(env.localUrl)}">${icon('copy')} Copy</button>${running ? ` <button type="button" data-action="open-browser">${icon('external')} Open in browser</button>` : ''}` : 'Not started yet'}</span></div>
     <div class="info-row"><span class="label">Runtime version</span><span class="value">${env.runtimeVersion ? `<code>${esc(env.runtimeVersion)}</code>` : 'Not installed yet'}</span></div>
     <div class="info-row"><span class="label">Packages</span><span class="value">${env.packageCount == null ? 'Unknown' : esc(env.packageCount)}</span></div>
     <div class="info-row"><span class="label">Data size</span><span class="value">${esc(formatBytes(env.diskSizeBytes))}</span></div>
@@ -199,18 +223,6 @@ function localDetail(env) {
     </div>
     <p class="result" data-reset-result hidden></p>
   </div>
-  <p class="section-title">Logs</p>
-  <div class="actions" style="margin-top:0;">
-    <button type="button" data-action="open-log">${icon('fileText')} View logs</button>
-    <button type="button" data-action="open-folder">${icon('folder')} Open environment folder</button>
-    ${running ? `<button type="button" data-action="open-browser">${icon('external')} Open in browser</button>` : ''}
-  </div>
-  <p class="section-title">Utilities</p>
-  <div class="actions" style="margin-top:0;">
-    <button type="button" data-action="save-blueprint">${icon('bookmark')} Save as blueprint</button>
-    <button type="button" data-action="clone">${icon('copy')} Clone</button>
-    <button type="button" data-action="export">${icon('download')} Export…</button>
-  </div>
   <p class="section-title">Runtime</p>
   <div class="actions" style="margin-top:0;">
     <button type="button" data-action="check-update">${icon('refresh')} Check for updates</button>
@@ -223,15 +235,57 @@ function localDetail(env) {
 
 
 // --- Packages (per environment, ThinkIac/pkgmgr) ---------------------------
-function packageRow(pkg) {
+// --- Packages (per environment, ThinkIac/pkgmgr) ---------------------------
+// Each row shows the package icon the same way the runtime does: the
+// image from the package's package.json "icon" field (pkgmgr resolves it
+// into a data URL), then its "iconPreset" Lucide icon, then the first
+// letter of the package name — see resolvePackageIcon in packages.mjs.
+// The list is paginated (10 per page) because an environment can have
+// well over a hundred packages; search filters first, then pagination
+// applies to the filtered list.
+function packageIconHtml(pkg, envId) {
+  const resolved = resolvePackageIcon(pkg)
+  if (resolved.type === 'image' && !failedPackageIcons.has(`${envId}:${pkg.name}`)) {
+    return `<img src="${esc(resolved.src)}" alt="" data-package-icon="${esc(pkg.name)}" data-package-env="${esc(envId)}">`
+  }
+  if (resolved.type === 'preset') {
+    return icon(resolved.icon, 18)
+  }
+  return ''
+}
+
+function packageRow(pkg, envId) {
   const disabled = pkg.status === 'disabled'
   const statusBadge = `<span class="status${disabled ? '' : ' running'}"><span class="dot"></span>${disabled ? 'Disabled' : 'Active'}</span>`
   const actions = pkg.protected
-    ? '<span class="row-actions"><span style="color: var(--muted); font-size: 12px;">Core package</span></span>'
+    ? '<span class="pkg-side"><span style="color: var(--muted); font-size: 12px;">Core package</span></span>'
     : disabled
-      ? `<span class="row-actions"><button type="button" data-action="packages-enable" data-name="${esc(pkg.name)}" data-version="${esc(pkg.versions?.at(-1)?.folder || '')}">Enable</button><button type="button" class="danger" data-action="packages-remove" data-name="${esc(pkg.name)}">Remove</button></span>`
-      : `<span class="row-actions"><button type="button" data-action="packages-disable" data-name="${esc(pkg.name)}">Disable</button></span>`
-  return `<div class="info-row"><span class="label"><code>${esc(pkg.name)}</code></span><span class="value">${esc(pkg.description || pkg.manifestName || '')}${pkg.version ? ` <code>v${esc(pkg.version)}</code>` : ''} ${statusBadge}${actions}</span></div>`
+      ? `<span class="pkg-side"><button type="button" data-action="packages-enable" data-name="${esc(pkg.name)}" data-version="${esc(pkg.versions?.at(-1)?.folder || '')}">Enable</button><button type="button" class="danger" data-action="packages-remove" data-name="${esc(pkg.name)}">Remove</button></span>`
+      : `<span class="pkg-side"><button type="button" data-action="packages-disable" data-name="${esc(pkg.name)}">Disable</button></span>`
+  return `<div class="pkg-row${disabled ? ' disabled' : ''}">
+    <span class="pkg-icon">${packageIconHtml(pkg, envId)}<span class="pkg-icon-initial">${esc(packageInitial(pkg))}</span></span>
+    <span class="pkg-main">
+      <span class="pkg-name"><code>${esc(pkg.name)}</code>${pkg.version ? ` <code>v${esc(pkg.version)}</code>` : ''} ${statusBadge}</span>
+      <span class="pkg-desc">${esc(pkg.description || pkg.manifestName || 'No description provided.')}</span>
+    </span>
+    ${actions}
+  </div>`
+}
+
+// The list + pager only: re-rendered on search input so the search field
+// itself keeps focus.
+function packagesBody(state, env) {
+  const visible = filterPackages(state.packages || [], state.query || '')
+  const page = paginatePackages(visible, state.page || 1)
+  const rows = page.items.length
+    ? page.items.map((pkg) => packageRow(pkg, env.id)).join('')
+    : '<div class="pkg-row"><span class="pkg-main"><span class="pkg-desc">No packages match this search.</span></span></div>'
+  const pager = page.total === 0 ? '' : `<div class="pkg-pager">
+    <span class="pager-info">Showing ${page.start}–${page.end} of ${page.total} package${page.total === 1 ? '' : 's'}${page.pageCount > 1 ? ` · Page ${page.page} of ${page.pageCount}` : ''}</span>
+    ${page.pageCount > 1 ? `<button type="button" data-action="packages-prev-page" ${page.page <= 1 ? 'disabled' : ''}>Previous</button>
+    <button type="button" data-action="packages-next-page" ${page.page >= page.pageCount ? 'disabled' : ''}>Next</button>` : ''}
+  </div>`
+  return `<div class="info" data-packages-list>${rows}</div>${pager}`
 }
 
 function packagesBlock(env) {
@@ -245,12 +299,6 @@ function packagesBlock(env) {
   if (state.status === 'error') {
     return `<p class="result error">${esc(state.error)}</p><div class="actions" style="margin-top: 0;"><button type="button" data-action="packages-refresh">Retry</button></div>`
   }
-  const query = (state.query || '').toLowerCase()
-  const visible = (state.packages || []).filter((pkg) =>
-    !query || `${pkg.name} ${pkg.description || ''} ${pkg.manifestName || ''}`.toLowerCase().includes(query))
-  const rows = visible.length
-    ? visible.map(packageRow).join('')
-    : '<div class="info-row"><span class="value">No packages match this search.</span></div>'
   const notice = state.notice
     ? `<p class="result ${state.notice.kind === 'error' ? 'error' : 'ok'}">${esc(state.notice.text)}</p>`
     : ''
@@ -273,7 +321,7 @@ function packagesBlock(env) {
   <div class="field"><label>GitHub repository</label><input type="text" data-github-repo placeholder="owner/repo or https://github.com/owner/repo"></div>
   <p class="hint" style="margin-bottom: 12px;">${state.total ?? state.packages.length} packages · ${state.active ?? 0} active · ${state.disabled ?? 0} disabled. New installs stay disabled until you enable them.</p>
   ${notice}
-  <div class="info" data-packages-list>${rows}</div>
+  <div data-packages-body>${packagesBody(state, env)}</div>
   ${choice}`
 }
 
@@ -298,8 +346,16 @@ async function ensurePackages(env) {
 }
 
 async function reloadPackages(env, notice) {
+  // Keep the search query and the page across reloads (e.g. after enabling
+  // a package), so the list does not jump back to page 1.
+  const previous = packagesByEnv.get(env.id) || {}
   packagesByEnv.delete(env.id)
-  if (notice) packagesByEnv.set(env.id, { status: 'idle', notice })
+  packagesByEnv.set(env.id, {
+    status: 'idle',
+    ...(notice ? { notice } : {}),
+    query: previous.query || '',
+    page: previous.page || 1,
+  })
   await ensurePackages(env)
   render()
 }
@@ -541,20 +597,40 @@ createSubmit.addEventListener('click', async () => {
 })
 
 
+// A failed package icon falls back to the package initial, like pkgmgr's
+// list view: the image is removed and the initial underneath shows.
+detailEl.addEventListener('error', (event) => {
+  const img = event.target
+  if (!img.matches || !img.matches('img[data-package-icon]')) return
+  failedPackageIcons.add(`${img.dataset.packageEnv || ''}:${img.dataset.packageIcon || ''}`)
+  img.remove()
+}, true)
+
 detailEl.addEventListener('input', (event) => {
   if (!event.target.matches('[data-packages-search]')) return
   const env = environments.find((item) => item.id === selected)
   const state = packagesByEnv.get(env?.id)
   if (!env || !state || state.status !== 'ready') return
   state.query = event.target.value
-  const list = detailEl.querySelector('[data-packages-list]')
-  if (!list) return
-  const query = state.query.toLowerCase()
-  const visible = (state.packages || []).filter((pkg) =>
-    !query || `${pkg.name} ${pkg.description || ''} ${pkg.manifestName || ''}`.toLowerCase().includes(query))
-  list.innerHTML = visible.length
-    ? visible.map(packageRow).join('')
-    : '<div class="info-row"><span class="value">No packages match this search.</span></div>'
+  state.page = 1
+  // Update only the list + pager, so the search field keeps focus.
+  const body = detailEl.querySelector('[data-packages-body]')
+  if (!body) return
+  body.innerHTML = packagesBody(state, env)
+})
+
+// Close the "more actions" menu when clicking anywhere else, or with Escape.
+document.addEventListener('click', (event) => {
+  if (!moreMenuOpen) return
+  if (event.target.closest('.menu-wrap')) return
+  moreMenuOpen = false
+  render()
+})
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && moreMenuOpen) {
+    moreMenuOpen = false
+    render()
+  }
 })
 
 detailEl.addEventListener('click', async (event) => {
@@ -582,6 +658,11 @@ detailEl.addEventListener('click', async (event) => {
   }
   if (action === 'dismiss-start-error') {
     dismissedStartErrors.add(selected)
+    render()
+    return
+  }
+  if (action === 'toggle-more') {
+    moreMenuOpen = !moreMenuOpen
     render()
     return
   }
@@ -619,6 +700,7 @@ detailEl.addEventListener('click', async (event) => {
     return
   }
   if (action === 'save-blueprint') {
+    moreMenuOpen = false
     button.disabled = true
     try {
       const result = await window.dashboard.saveBlueprint(id, `${env.name} blueprint`)
@@ -627,6 +709,7 @@ detailEl.addEventListener('click', async (event) => {
     return
   }
   if (action === 'clone') {
+    moreMenuOpen = false
     button.disabled = true
     try {
       const result = await window.dashboard.cloneProfile(id)
@@ -643,6 +726,7 @@ detailEl.addEventListener('click', async (event) => {
     return
   }
   if (action === 'export') {
+    moreMenuOpen = false
     button.disabled = true
     try {
       const result = await window.dashboard.exportProfile(id)
@@ -683,6 +767,17 @@ detailEl.addEventListener('click', async (event) => {
         }
       }
     } finally { button.disabled = false }
+    return
+  }
+  if (action === 'packages-prev-page' || action === 'packages-next-page') {
+    const state = packagesByEnv.get(id)
+    if (!state || state.status !== 'ready') return
+    const visible = filterPackages(state.packages || [], state.query || '')
+    const page = paginatePackages(visible, state.page || 1)
+    state.page = action === 'packages-prev-page'
+      ? Math.max(1, page.page - 1)
+      : Math.min(page.pageCount, page.page + 1)
+    render()
     return
   }
   if (action === 'packages-refresh') {

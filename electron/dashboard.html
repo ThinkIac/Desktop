@@ -284,6 +284,54 @@
     }
     .banner.error { background: rgba(240, 155, 155, .12); color: var(--error); }
     .banner button { margin-left: auto; }
+    .menu-wrap { position: relative; display: inline-flex; }
+    .menu {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 210px;
+      padding: 6px;
+      background: var(--surface-2);
+      border-radius: var(--radius-m);
+      box-shadow: var(--shadow);
+    }
+    .menu button { justify-content: flex-start; width: 100%; background: transparent; }
+    .menu button:hover { background: var(--surface); }
+    .pkg-row {
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 14px;
+    }
+    .pkg-row + .pkg-row { border-top: 1px solid var(--surface-2); }
+    .pkg-row.disabled { opacity: .68; }
+    .pkg-icon {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      overflow: hidden;
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .pkg-icon img { width: 100%; height: 100%; object-fit: cover; }
+    .pkg-icon svg { width: 18px; height: 18px; }
+    .pkg-icon-initial { font-size: 15px; font-weight: 600; color: var(--muted); }
+    .pkg-icon:has(img) .pkg-icon-initial, .pkg-icon:has(svg) .pkg-icon-initial { display: none; }
+    .pkg-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .pkg-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+    .pkg-name code { font-size: 13px; }
+    .pkg-desc { color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pkg-side { display: inline-flex; align-items: center; gap: 8px; }
+    .pkg-side button { padding: 6px 10px; }
+    .pkg-pager { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .pkg-pager .pager-info { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) {
       .banner.progress .spinner { animation: none; }

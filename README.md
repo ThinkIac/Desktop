@@ -27,12 +27,14 @@ ThinkIac environments from the dashboard sidebar:
   start installs the runtime and can take a few minutes); if starting
   fails, the dashboard shows the real error and the log path instead
   of failing silently.
-- **Environment detail** — the detail pane has Overview, Logs and
-  Utilities sections: local URL (`http://127.0.0.1:<port>`, with
-  Copy), installed runtime version, package count, environment data
-  size, base, admin and last used. Utilities offers View logs, Open
-  environment folder, Open in browser, Save as blueprint, Clone and
-  Export. A Packages section (see below) manages the environment's
+- **Environment detail** — the detail pane has an Overview section:
+  local URL (`http://127.0.0.1:<port>`, with Copy and Open in
+  browser), installed runtime version, package count, environment data
+  size, base, admin and last used. The actions row offers Start/Open,
+  Stop/Restart, Delete, Logs and Workspace (the environment folder),
+  plus a "···" menu with Save as blueprint, Clone and Export. If Start
+  fails, the error appears below the actions, next to the live start
+  progress. A Packages section (see below) manages the environment's
   packages, like ThinkIac/pkgmgr.
 - **One-click creation** — creating a local environment only asks for
   a name (and a base). The admin is generated for you: username from
@@ -85,7 +87,12 @@ own packages (`packages/pkgmgr` in the ThinkIac workspace):
 
 - **List** — every package in `packages/` (active) and
   `.disabled-packages/` (disabled), with name, description, version
-  and status, plus a search box. Core packages (`shell`, `auth`,
+  and status, plus a search box. Each row shows the package icon from
+  its `package.json` — the `icon` image file first, then its
+  `iconPreset` Lucide icon, then the first letter of the name — the
+  same order the ThinkIac shell menu uses. The list is paginated, 10
+  packages per page, and search filters first, then paginates.
+  Core packages (`shell`, `auth`,
   `agent`, `pkgmgr`, `ui-dialogs`) are protected: they cannot be
   disabled or removed, because the runtime depends on them.
 - **Enable / Disable** — disable moves a package to

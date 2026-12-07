@@ -428,6 +428,12 @@ async function listEnvironmentPackages(id) {
       description: pkg.description || '',
       version: pkg.version || '',
       manifestName: pkg.manifestName || '',
+      // The image icon is the data URL pkgmgr resolves from the package's
+      // package.json "icon" field. iconPreset is not sent by the runtime
+      // today (pkgmgr's describePackage does not return it); pass it
+      // through defensively so preset icons work if it ever is.
+      icon: pkg.icon || null,
+      iconPreset: pkg.iconPreset || null,
       protected: Boolean(pkg.protected),
       tags: pkg.tags || [],
       versions: pkg.versions || [],
