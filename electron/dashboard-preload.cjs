@@ -6,6 +6,8 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('dashboard', {
   listProfiles: () => ipcRenderer.invoke('dashboard:list-profiles'),
   createProfile: (data) => ipcRenderer.invoke('dashboard:create-profile', data),
+  createCloudEnvironment: (data) => ipcRenderer.invoke('dashboard:create-cloud-environment', data),
+  openCloudEnvironment: (id) => ipcRenderer.invoke('dashboard:open-cloud-environment', id),
   openCloud: () => ipcRenderer.invoke('dashboard:open-cloud'),
   openProfile: (id) => ipcRenderer.invoke('dashboard:open-profile', id),
   stopProfile: (id) => ipcRenderer.invoke('dashboard:stop-profile', id),

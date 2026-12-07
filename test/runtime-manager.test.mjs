@@ -8,9 +8,80 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   BOOT_TOTAL_PHASES, COLD_BOOT_TIMEOUT_MS, UNKNOWN_BOOT_TIMEOUT_MS, WARM_BOOT_TIMEOUT_MS,
-  RELEASES_URL, buildRuntimeEnv, latestRuntimeRelease, openRuntimeLog, resolveReadyTimeout,
+  PROFILE_SOURCE_BASE, RELEASES_URL, buildRuntimeEnv, downloadBaseProfileFiles, ensureBaseProfileFiles,
+  latestRuntimeRelease, openRuntimeLog, resolveReadyTimeout, validateBaseProfileFiles,
   validateManifest, waitForReady,
 } from '../electron/runtime-manager.mjs'
+
+test('the base profile files come from the ThinkIac profile distribution', () => {
+  assert.equal(PROFILE_SOURCE_BASE, 'https://raw.githubusercontent.com/ThinkIac/ThinkIac/main/profiles')
+})
+
+test('validateBaseProfileFiles accepts a valid manifest/lock pair', () => {
+  const manifest = JSON.stringify({ version: 1, name: 'default', dependencies: { auth: 'ThinkIac/auth#main' } })
+  const lock = JSON.stringify({ version: 1, dependencies: { auth: { source: 'ThinkIac/auth#main', commit: 'a'.repeat(40) } } })
+  assert.deepEqual(validateBaseProfileFiles(manifest, lock).manifest.name, 'default')
+  assert.throws(() => validateBaseProfileFiles('not json', lock), /not valid JSON/)
+  assert.throws(() => validateBaseProfileFiles(JSON.stringify({ version: 2, dependencies: {} }), lock), /manifest is invalid/)
+  assert.throws(() => validateBaseProfileFiles(manifest, JSON.stringify({ version: 1 })), /lock is invalid/)
+})
+
+test('downloadBaseProfileFiles fetches both files from the profile distribution', async (t) => {
+  const manifest = JSON.stringify({ version: 1, name: 'default', dependencies: {} })
+  const lock = JSON.stringify({ version: 1, dependencies: {} })
+  const seen = []
+  const fetchFn = async (url) => {
+    seen.push(url)
+    return { ok: true, text: async () => (url.endsWith('default.json') ? manifest : lock) }
+  }
+  const result = await downloadBaseProfileFiles({ fetchFn })
+  assert.equal(result.manifestText, manifest)
+  assert.equal(result.lockText, lock)
+  assert.deepEqual(seen, [`${PROFILE_SOURCE_BASE}/default.json`, `${PROFILE_SOURCE_BASE}/default.lock.json`])
+  await assert.rejects(
+    downloadBaseProfileFiles({ fetchFn: async () => ({ ok: false, status: 404 }) }),
+    /Could not download the base profile file/,
+  )
+})
+
+test('ensureBaseProfileFiles copies the bundled pair when the runtime ZIP has none', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'thinkiac-base-profile-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const bundledDir = join(dir, 'bundle')
+  await mkdir(join(bundledDir, 'profiles'), { recursive: true })
+  const manifest = JSON.stringify({ version: 1, name: 'default', dependencies: { auth: 'ThinkIac/auth#main' } })
+  const lock = JSON.stringify({ version: 1, dependencies: { auth: { source: 'ThinkIac/auth#main', commit: 'a'.repeat(40) } } })
+  await writeFile(join(bundledDir, 'profiles', 'default.json'), manifest)
+  await writeFile(join(bundledDir, 'profiles', 'default.lock.json'), lock)
+  const installedDir = join(dir, 'installed')
+  const result = await ensureBaseProfileFiles({ directory: installedDir, bundledDir, fetchFn: async () => { throw new Error('must not download') } })
+  assert.equal(result.source, 'bundled')
+  assert.equal(await readFile(join(installedDir, 'profiles', 'default.json'), 'utf8'), manifest)
+  assert.equal(await readFile(join(installedDir, 'profiles', 'default.lock.json'), 'utf8'), lock)
+  // A second call reuses the installed pair without touching the bundle.
+  const again = await ensureBaseProfileFiles({ directory: installedDir, bundledDir: join(dir, 'missing') })
+  assert.equal(again.source, 'installed')
+})
+
+test('ensureBaseProfileFiles downloads the pair when nothing is bundled', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'thinkiac-base-profile-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const manifest = JSON.stringify({ version: 1, name: 'default', dependencies: {} })
+  const lock = JSON.stringify({ version: 1, dependencies: {} })
+  const fetchFn = async (url) => ({ ok: true, text: async () => (url.endsWith('default.json') ? manifest : lock) })
+  const result = await ensureBaseProfileFiles({ directory: join(dir, 'installed'), fetchFn })
+  assert.equal(result.source, 'downloaded')
+  assert.equal(await readFile(join(dir, 'installed', 'profiles', 'default.json'), 'utf8'), manifest)
+})
+
+test('ensureBaseProfileFiles fails clearly when the pair is unavailable anywhere', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'thinkiac-base-profile-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await assert.rejects(
+    ensureBaseProfileFiles({ directory: join(dir, 'installed'), fetchFn: async () => ({ ok: false, status: 404 }) }),
+    /Could not download the base profile file/,
+  )
+})
 
 test('consulta as releases oficiais do Runtime', () => {
   assert.equal(RELEASES_URL, 'https://api.github.com/repos/ThinkIac/ThinkIac/releases')

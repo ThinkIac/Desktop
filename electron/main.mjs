@@ -5,10 +5,12 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createCloudIntegration, isCloudUrl } from './cloud.mjs'
+import { DEFAULT_CLOUD_URL, hasThinkiacMarker, validateCloudEnvironmentUrl } from './cloud-environments.mjs'
 import { directorySize, ensureRuntime, installedRuntimeInfo, latestRuntimeRelease, openRuntimeLog, resolveReadyTimeout, startRuntime, waitForReady } from './runtime-manager.mjs'
 import {
   buildExportMetadata,
   copyProfileContents,
+  createCloudEnvironment,
   createCloneRecord,
   createProfile,
   createProfileFromExport,
@@ -49,6 +51,12 @@ let pendingDashboardCreate = false
 const windows = new Map()
 // profileId -> { child, origin, logPath, port, profile }
 const localRuntimes = new Map()
+// Start progress and failures, so the dashboard can show them: starting
+// a local environment takes minutes on first boot, and until this was
+// tracked the dashboard showed nothing at all while it booted — Start
+// looked dead. profileId -> { step, total, message } / { message, logPath }
+const startingState = new Map()
+const startErrors = new Map()
 let profilesStore = { version: 1, profiles: [], blueprints: [] }
 let activeTarget = null // 'cloud' | 'local:<profileId>' | null (dashboard)
 let lastLocalTarget = null
@@ -188,7 +196,7 @@ async function localUrl(profile, { reportProgress, onSoftTimeout, cancelSignal }
       const password = decryptAdminPassword(safeStorage, profile.adminPasswordEncrypted)
       initialAdmin = { username: profile.adminUsername, email: profile.adminEmail, password, name: profile.adminUsername }
     } catch (error) {
-      console.warn(`Could not read the admin password of profile "${profile.name}": ${error.message}`)
+      console.warn(`Could not read the admin password of environment "${profile.name}": ${error.message}`)
     }
   }
   const child = startRuntime({
@@ -255,7 +263,7 @@ async function getPrimaryUser(profileId) {
     if (!admin?.email) return stored
     return { username: admin.username, email: admin.email, id: admin.id, source: 'live' }
   } catch (error) {
-    console.warn(`Could not confirm the primary user of profile "${profile.name}": ${error.message}`)
+    console.warn(`Could not confirm the primary user of environment "${profile.name}": ${error.message}`)
     return stored
   }
 }
@@ -268,10 +276,10 @@ async function getPrimaryUser(profileId) {
 // must be running: this never starts a runtime just for a password change.
 async function resetAdminPassword(id, newPassword) {
   const profile = findProfile(id)
-  if (!profile) return { ok: false, error: 'Local profile not found.' }
+  if (!profile) return { ok: false, error: 'Environment not found.' }
   const runtime = localRuntimes.get(id)
   if (!runtime?.origin) {
-    return { ok: false, error: 'Start the profile first: the admin password can only be changed while the profile runtime is running.' }
+    return { ok: false, error: 'Start the environment first: the admin password can only be changed while the environment runtime is running.' }
   }
   let currentPassword
   try {
@@ -286,7 +294,7 @@ async function resetAdminPassword(id, newPassword) {
       body: JSON.stringify({ email: profile.adminEmail, password: currentPassword }),
     })
     if (!login.ok) {
-      return { ok: false, error: 'Could not log in with the stored admin password. Open the profile and check the admin credentials, then try again.' }
+      return { ok: false, error: 'Could not log in with the stored admin password. Open the environment and check the admin credentials, then try again.' }
     }
     const cookie = login.headers.get('set-cookie')
     if (!cookie) return { ok: false, error: 'The runtime did not return a session. Try again.' }
@@ -298,7 +306,7 @@ async function resetAdminPassword(id, newPassword) {
     if (response.status === 404 || response.status === 405) {
       return {
         ok: false,
-        error: 'This profile runtime is too old to change passwords: update the runtime to a version that includes the password change (ThinkIac/auth#1).',
+        error: 'This environment runtime is too old to change passwords: update the runtime to a version that includes the password change (ThinkIac/auth#1).',
       }
     }
     if (!response.ok) {
@@ -312,7 +320,7 @@ async function resetAdminPassword(id, newPassword) {
       message: 'Password changed. All sessions were revoked — log in again with the new password.',
     }
   } catch (error) {
-    return { ok: false, error: `Could not reach the profile runtime: ${error.message}` }
+    return { ok: false, error: `Could not reach the environment runtime: ${error.message}` }
   }
 }
 
@@ -377,7 +385,17 @@ function stopProfileById(id) {
     windows.delete(targetKeyForProfile({ id }))
     rec.win.destroy()
   }
-  if (runtime?.child) runtime.child.kill()
+  if (runtime?.child) {
+    runtime.child.kill()
+    // If the runtime ignores the terminate signal, force-kill it shortly
+    // after — deletion must not wait on a stuck child.
+    const child = runtime.child
+    setTimeout(() => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      } catch {}
+    }, 3000).unref?.()
+  }
   localRuntimes.delete(id)
   if (activeTarget === targetKeyForProfile({ id })) activeTarget = null
   if (lastLocalTarget === targetKeyForProfile({ id })) lastLocalTarget = null
@@ -578,6 +596,15 @@ async function changeTarget(targetKey, url) {
       : progress
     lastRuntimeStatus = normalized
     if (splash && !splash.isDestroyed()) splash.webContents.send('runtime-status', normalized)
+    // The dashboard shows the same progress: starting from the dashboard
+    // creates no splash, so without this the dashboard would show
+    // nothing for minutes while the first boot installs the runtime.
+    const startingId = profileIdForTarget(targetKey)
+    if (startingId) {
+      startingState.set(startingId, normalized)
+      startErrors.delete(startingId)
+      notifyDashboardProfiles()
+    }
   }
   const onSoftTimeout = () => {
     // The deadline passed, but the child is still alive: do not kill it,
@@ -604,7 +631,7 @@ async function changeTarget(targetKey, url) {
   try {
     if (profileId) {
       const profile = findProfile(profileId)
-      if (!profile) throw new Error('Local profile not found.')
+      if (!profile) throw new Error('Environment not found.')
       if (!localRuntimes.get(profileId)) {
         destination?.win.destroy()
         destination = undefined
@@ -635,6 +662,8 @@ async function changeTarget(targetKey, url) {
     activeTarget = targetKey
     if (profileId) {
       lastLocalTarget = targetKey
+      startingState.delete(profileId)
+      startErrors.delete(profileId)
       await markProfileUsed(userDataDir(), profileId).catch(() => {})
       profilesStore = await loadProfiles(userDataDir()).catch(() => profilesStore)
     }
@@ -665,6 +694,14 @@ async function changeTarget(targetKey, url) {
       return false
     }
     if (!quitting) {
+      // A failed start is visible in the dashboard too — not only in the
+      // modal dialog below — with the real error and the log path.
+      console.error(`Could not start ${targetKey}: ${error.message}`)
+      if (profileId) {
+        startingState.delete(profileId)
+        startErrors.set(profileId, { message: error.message, logPath: bootLogPath ?? null })
+        notifyDashboardProfiles()
+      }
       const logPath = profileId ? bootLogPath : undefined
       const detail = error.message + (logPath ? `\n\nLocal runtime logs: ${logPath}` : '')
       if (!source) {
@@ -810,12 +847,40 @@ function showDashboard({ create = false } = {}) {
   dashboardWin.focus()
 }
 
+// One unified list: the fixed Cloud entry first, then every stored
+// environment — local ones and cloud ones together, each with a kind
+// badge in the UI. A local environment carries its detail, its start
+// progress (if it is starting) and its last start error (if it failed).
 async function serializeProfiles() {
-  const profiles = []
+  const environments = [{
+    id: 'cloud',
+    kind: 'cloud',
+    name: 'Cloud',
+    url: cloud?.urlBase() ?? DEFAULT_CLOUD_URL,
+    fixed: true,
+    running: false,
+    createdAt: null,
+    lastUsedAt: null,
+  }]
   for (const profile of profilesStore.profiles) {
-    profiles.push({
+    if (profile.kind === 'cloud') {
+      environments.push({
+        id: profile.id,
+        slug: profile.slug,
+        kind: 'cloud',
+        name: profile.name,
+        url: profile.cloudUrl,
+        fixed: false,
+        running: false,
+        createdAt: profile.createdAt,
+        lastUsedAt: profile.lastUsedAt,
+      })
+      continue
+    }
+    environments.push({
       id: profile.id,
       slug: profile.slug,
+      kind: 'local',
       name: profile.name,
       base: profile.base,
       createdAt: profile.createdAt,
@@ -823,14 +888,12 @@ async function serializeProfiles() {
       adminUsername: profile.adminUsername,
       adminEmail: profile.adminEmail,
       running: localRuntimes.has(profile.id),
+      starting: startingState.get(profile.id) ?? null,
+      startError: startErrors.get(profile.id) ?? null,
       ...(await profileDetail(profile)),
     })
   }
-  return {
-    cloud: { key: 'cloud', label: 'Cloud', url: 'https://thinkiac.cloud' },
-    profiles,
-    activeTarget,
-  }
+  return { environments, activeTarget }
 }
 
 function notifyDashboardProfiles() {
@@ -842,14 +905,51 @@ function notifyDashboardProfiles() {
   }).catch(() => {})
 }
 
+
+// --- Cloud environments ----------------------------------------------------
+// A cloud environment is a named link, opened in the system browser. The
+// link must be identifiably ThinkIac: a thinkiac.cloud host is trusted
+// as-is; any other host must serve a page whose title or metadata names
+// ThinkIac, checked with a short fetch here in the main process.
+async function verifyCloudEnvironmentUrl(raw) {
+  const checked = validateCloudEnvironmentUrl(raw)
+  if (!checked.valid) return checked
+  if (checked.trustedHost) return checked
+  try {
+    const response = await fetch(checked.url, {
+      signal: AbortSignal.timeout(8_000),
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ThinkIac-Desktop' },
+      redirect: 'follow',
+    })
+    if (!response.ok) return { valid: false, reason: `The link could not be opened (${response.status}).` }
+    const html = await response.text()
+    if (!hasThinkiacMarker(html)) {
+      return { valid: false, reason: 'This link does not look like a ThinkIac page: use a thinkiac.cloud link, or a page that names ThinkIac.' }
+    }
+    return checked
+  } catch (error) {
+    return { valid: false, reason: `Could not verify the link: ${error.message}` }
+  }
+}
+
 async function deleteProfileById(id) {
+  // Fast delete: stop the runtime, drop the record and refresh the list
+  // immediately. Deleting the data directory (gigabytes of runtime data
+  // and databases) happens in the background — the old version awaited
+  // it, so the dashboard looked frozen for a long time after confirming.
+  const profile = findProfile(id)
   stopProfileById(id)
-  const profile = await removeProfileRecord(userDataDir(), id)
-  if (profile) await removeProfileDir(userDataDir(), profile)
+  const removed = await removeProfileRecord(userDataDir(), id)
+  if (!removed) return false
   profilesStore = await loadProfiles(userDataDir())
   updateMenu()
   notifyDashboardProfiles()
-  return !!profile
+  if (profile?.kind !== 'cloud') {
+    removeProfileDir(userDataDir(), profile).catch((error) => {
+      console.error(`Could not delete the data of environment "${profile.name}": ${error.message}`)
+    })
+  }
+  return true
 }
 
 // --- Clone / export / import (issue #8) -------------------------------------
@@ -861,8 +961,8 @@ async function deleteProfileById(id) {
 
 async function cloneProfileById(id) {
   const profile = findProfile(id)
-  if (!profile) throw new Error('Local profile not found.')
-  if (localRuntimes.has(id)) throw new Error('Stop the profile before cloning it.')
+  if (!profile) throw new Error('Environment not found.')
+  if (localRuntimes.has(id)) throw new Error('Stop the environment before cloning it.')
   const record = await createCloneRecord({ userDataDir: userDataDir(), source: profile })
   const sourceRoot = profileRootDir(userDataDir(), profile)
   const destRoot = profileRootDir(userDataDir(), record)
@@ -874,10 +974,10 @@ async function cloneProfileById(id) {
 
 async function exportProfileById(id) {
   const profile = findProfile(id)
-  if (!profile) throw new Error('Local profile not found.')
-  if (localRuntimes.has(id)) throw new Error('Stop the profile before exporting it.')
+  if (!profile) throw new Error('Environment not found.')
+  if (localRuntimes.has(id)) throw new Error('Stop the environment before exporting it.')
   const { canceled, filePaths } = await dialog.showOpenDialog(dashboardWin, {
-    title: `Export profile "${profile.name}"`,
+    title: `Export environment "${profile.name}"`,
     buttonLabel: 'Export here',
     properties: ['openDirectory', 'createDirectory'],
   })
@@ -897,7 +997,7 @@ async function exportProfileById(id) {
 
 async function importProfileFromFolder() {
   const { canceled, filePaths } = await dialog.showOpenDialog(dashboardWin, {
-    title: 'Import a ThinkIac profile export',
+    title: 'Import a ThinkIac environment export',
     buttonLabel: 'Import',
     properties: ['openDirectory'],
   })
@@ -933,7 +1033,7 @@ async function importProfileFromFolder() {
 
 async function checkRuntimeUpdate(id) {
   const profile = findProfile(id)
-  if (!profile) throw new Error('Local profile not found.')
+  if (!profile) throw new Error('Environment not found.')
   const installed = await installedRuntimeInfo(profileRootDir(userDataDir(), profile))
   const latest = await latestRuntimeRelease(() => {})
   const latestVersion = latest.runtime.version
@@ -946,8 +1046,8 @@ async function checkRuntimeUpdate(id) {
 
 async function updateRuntime(id) {
   const profile = findProfile(id)
-  if (!profile) throw new Error('Local profile not found.')
-  if (localRuntimes.has(id)) throw new Error('Stop the profile before updating its runtime.')
+  if (!profile) throw new Error('Environment not found.')
+  if (localRuntimes.has(id)) throw new Error('Stop the environment before updating its runtime.')
   const rootDir = profileRootDir(userDataDir(), profile)
   // Remove the installed runtime so the next ensureRuntime installs the
   // bundled (or latest available) runtime. The profile data is untouched.
@@ -977,14 +1077,14 @@ function showTargetMenu(rec) {
       click: () => { void openTarget('cloud') },
     },
     ...profilesStore.profiles.map((profile) => ({
-      label: `${profile.name} (local profile)`,
+      label: `${profile.name} (local environment)`,
       type: 'radio',
       checked: activeTarget === targetKeyForProfile(profile),
       click: () => { void openTarget(targetKeyForProfile(profile)) },
     })),
     { type: 'separator' },
     { label: 'Open dashboard', click: () => showDashboard() },
-    { label: 'Create a new profile…', click: () => showDashboard({ create: true }) },
+    { label: 'Create a new environment…', click: () => showDashboard({ create: true }) },
   ]
   Menu.buildFromTemplate(template).popup({ window: rec.win })
 }
@@ -1110,8 +1210,37 @@ function registerDashboardControls() {
   })
   ipcMain.handle('dashboard:open-profile', (event, id) => {
     if (!isDashboard(event)) return false
+    const profile = findProfile(id)
+    if (profile?.kind === 'cloud') {
+      void shell.openExternal(profile.cloudUrl)
+      return true
+    }
     void openTarget(targetKeyForProfile({ id }))
     return true
+  })
+  ipcMain.handle('dashboard:create-cloud-environment', async (event, data) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      const checked = await verifyCloudEnvironmentUrl(data?.url)
+      if (!checked.valid) return { ok: false, error: checked.reason, field: 'url' }
+      const record = await createCloudEnvironment({
+        userDataDir: userDataDir(),
+        name: data?.name,
+        url: checked.url,
+      })
+      profilesStore = await loadProfiles(userDataDir())
+      notifyDashboardProfiles()
+      return { ok: true, profile: { id: record.id, name: record.name, slug: record.slug } }
+    } catch (error) {
+      return { ok: false, error: error.message, field: error.field }
+    }
+  })
+  ipcMain.handle('dashboard:open-cloud-environment', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    const profile = findProfile(id)
+    if (!profile || profile.kind !== 'cloud') return { ok: false, error: 'Environment not found.' }
+    await shell.openExternal(profile.cloudUrl)
+    return { ok: true }
   })
   ipcMain.handle('dashboard:stop-profile', async (event, id) => {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
@@ -1161,23 +1290,23 @@ function registerDashboardControls() {
   ipcMain.handle('dashboard:open-log', async (event, id) => {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     const profile = findProfile(id)
-    if (!profile) return { ok: false, error: 'Local profile not found.' }
+    if (!profile) return { ok: false, error: 'Environment not found.' }
     const logPath = profileLogPath(userDataDir(), profile)
-    if (!existsSync(logPath)) return { ok: false, error: 'This profile has no log yet — start it once first.' }
+    if (!existsSync(logPath)) return { ok: false, error: 'This environment has no log yet — start it once first.' }
     await shell.openPath(logPath)
     return { ok: true }
   })
   ipcMain.handle('dashboard:open-profile-folder', async (event, id) => {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     const profile = findProfile(id)
-    if (!profile) return { ok: false, error: 'Local profile not found.' }
+    if (!profile) return { ok: false, error: 'Environment not found.' }
     await shell.openPath(profileRootDir(userDataDir(), profile))
     return { ok: true }
   })
   ipcMain.handle('dashboard:open-in-browser', async (event, id) => {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     const runtime = localRuntimes.get(id)
-    if (!runtime?.origin) return { ok: false, error: 'The profile is stopped — start it first.' }
+    if (!runtime?.origin) return { ok: false, error: 'The environment is stopped — start it first.' }
     await shell.openExternal(runtime.origin)
     return { ok: true }
   })
@@ -1193,7 +1322,7 @@ function registerDashboardControls() {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     try {
       const profile = findProfile(id)
-      if (!profile) return { ok: false, error: 'Local profile not found.' }
+      if (!profile) return { ok: false, error: 'Environment not found.' }
       const blueprint = await saveBlueprint({
         userDataDir: userDataDir(),
         name: name || `${profile.name} blueprint`,

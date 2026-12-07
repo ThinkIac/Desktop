@@ -11,6 +11,96 @@ import extract from 'extract-zip'
 export const RELEASES_URL = 'https://api.github.com/repos/ThinkIac/ThinkIac/releases'
 const REPOSITORY_URL = 'https://github.com/ThinkIac/ThinkIac'
 
+// The base profile (default) is NOT shipped inside the runtime ZIP: the
+// release commit that produced the ZIP predates the profiles/ directory
+// in ThinkIac/ThinkIac, and the runtime's own installer reads the
+// manifest from a file the caller supplies. The Desktop therefore
+// provides the base profile files itself — bundled with the app by
+// scripts/prepare-runtime-bundle.mjs, or downloaded from the profile
+// distribution (ThinkIac/ThinkIac main) as a fallback.
+export const PROFILE_SOURCE_BASE = 'https://raw.githubusercontent.com/ThinkIac/ThinkIac/main/profiles'
+export const BASE_PROFILE_FILES = ['default.json', 'default.lock.json']
+
+export function validateBaseProfileFiles(manifestText, lockText) {
+  let manifest
+  let lock
+  try {
+    manifest = JSON.parse(manifestText)
+  } catch {
+    throw new Error('The base profile manifest is not valid JSON.')
+  }
+  try {
+    lock = JSON.parse(lockText)
+  } catch {
+    throw new Error('The base profile lock is not valid JSON.')
+  }
+  if (manifest?.version !== 1 || !manifest?.dependencies || typeof manifest.dependencies !== 'object') {
+    throw new Error('The base profile manifest is invalid.')
+  }
+  if (lock?.version !== 1 || !lock?.dependencies || typeof lock.dependencies !== 'object') {
+    throw new Error('The base profile lock is invalid.')
+  }
+  return { manifest, lock }
+}
+
+export async function downloadBaseProfileFiles({ fetchFn = fetch } = {}) {
+  const fetchText = async (name) => {
+    const response = await fetchFn(`${PROFILE_SOURCE_BASE}/${name}`, {
+      signal: AbortSignal.timeout(15_000),
+      headers: { 'User-Agent': 'ThinkIac-Desktop' },
+    })
+    if (!response.ok) throw new Error(`Could not download the base profile file ${name} (${response.status}).`)
+    return response.text()
+  }
+  const [manifestText, lockText] = await Promise.all(BASE_PROFILE_FILES.map(fetchText))
+  return { manifestText, lockText }
+}
+
+// Makes sure <directory>/profiles/default.json + default.lock.json
+// exist and are a valid pair, so a local environment can start. Sources,
+// in order: the already-installed files, the copy bundled with the app,
+// and a download from the ThinkIac profile distribution. Both files are
+// always written from the same source, so the manifest and the lock can
+// never disagree.
+export async function ensureBaseProfileFiles({ directory, bundledDir, fetchFn = fetch }) {
+  const profilesDir = join(directory, 'profiles')
+  const readInstalled = async (name) => {
+    try {
+      return await readFile(join(profilesDir, name), 'utf8')
+    } catch {
+      return null
+    }
+  }
+  let manifestText = await readInstalled('default.json')
+  let lockText = await readInstalled('default.lock.json')
+  let source = 'installed'
+  if (manifestText && lockText) {
+    validateBaseProfileFiles(manifestText, lockText)
+    return { directory, source }
+  }
+  if (bundledDir) {
+    try {
+      manifestText = await readFile(join(bundledDir, 'profiles', 'default.json'), 'utf8')
+      lockText = await readFile(join(bundledDir, 'profiles', 'default.lock.json'), 'utf8')
+      source = 'bundled'
+    } catch {
+      manifestText = null
+      lockText = null
+    }
+  }
+  if (!manifestText || !lockText) {
+    const downloaded = await downloadBaseProfileFiles({ fetchFn })
+    manifestText = downloaded.manifestText
+    lockText = downloaded.lockText
+    source = 'downloaded'
+  }
+  validateBaseProfileFiles(manifestText, lockText)
+  await mkdir(profilesDir, { recursive: true })
+  await writeFile(join(profilesDir, 'default.json'), manifestText)
+  await writeFile(join(profilesDir, 'default.lock.json'), lockText)
+  return { directory, source }
+}
+
 // The first boot of the local runtime is cold: extraction, package
 // installation and Lógos bootstrap, which on a real Windows machine take
 // 3 to 10 minutes under Defender. A warm boot (runtime already installed
@@ -169,7 +259,17 @@ export async function directorySize(dir, { exclude = new Set() } = {}) {
   return total
 }
 
-export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {} }) {
+export async function ensureRuntime(options) {
+  const installed = await ensureRuntimeInstall(options)
+  // The runtime ZIP does not ship the base profile files: without them
+  // the environment cannot start ("does not include profiles/default.json").
+  // This also repairs runtimes installed by older builds, which extracted
+  // fine but never received the profile files.
+  await ensureBaseProfileFiles({ directory: installed.directory, bundledDir: options.bundledDir })
+  return installed
+}
+
+async function ensureRuntimeInstall({ rootDir, bundledDir, onProgress = () => {} }) {
   const runtimeRoot = join(rootDir, 'runtime')
   await mkdir(runtimeRoot, { recursive: true })
   onProgress(progress(1, 'Checking the local runtime…'))

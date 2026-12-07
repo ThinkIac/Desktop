@@ -1,62 +1,91 @@
 # ThinkIac Desktop
 
-ThinkIac Desktop opens on the **dashboard**: Cloud as a fixed option at
-the top and local profiles below — each profile is a complete local
-environment (its own data, port, log and admin), based on the `default`
-ThinkIac profile. Clicking a profile starts it (or opens it, if it is
-already running); clicking Cloud opens the Cloud window. Closing a
-content window goes back to the dashboard; closing the dashboard quits
-the app.
+ThinkIac Desktop opens on the **dashboard**: one list of
+**environments** — the fixed Cloud entry plus every local and cloud
+environment you create. A local environment is a complete local
+ThinkIac (its own data, port, log and admin), based on the `default`
+ThinkIac profile; a cloud environment is a link to a ThinkIac page,
+opened in your browser. Clicking a local environment starts it (or
+opens it, if it is already running); clicking Cloud opens the Cloud
+window. Closing a content window goes back to the dashboard; closing
+the dashboard quits the app.
 
-## Local profiles, LocalWP-style
+The dashboard uses the **Black & White** theme: a subtle monochrome
+dark theme, clean surfaces told apart by tone (no visible borders),
+Lucide icons, Ubuntu / Ubuntu Mono at 14px.
+
+## Local environments, LocalWP-style
 
 Like LocalWP manages WordPress sites, the Desktop manages local
-ThinkIac profiles from the dashboard sidebar:
+ThinkIac environments from the dashboard sidebar:
 
-- **Start / Stop / Restart** — the detail pane of a running profile has
-  Stop and Restart buttons. Stopping keeps the data, port and
-  credentials; the next start reuses them. The main button reads
-  "Start" when the profile is stopped and "Open" when it is running.
-- **Profile detail** — the detail pane has Overview, Logs and Utilities
-  sections: local URL (`http://127.0.0.1:<port>`, with Copy), installed
-  runtime version, package count, profile data size, base, admin and
-  last used. Utilities offers View logs, Open profile folder, Open in
-  browser, Save as blueprint, Clone and Export.
-- **One-click creation** — creating a profile only asks for a name (and
-  a base). The admin is generated for you: username from the profile
-  name, email `<name>@local.thinkiac` and a strong password that is
-  shown once so it can be copied. It is stored with system encryption
-  (`safeStorage`) — never in plain text. Tick "Set the admin manually"
-  to enter a username, email and password (at least 12 characters)
-  yourself. The admin is created on the profile's first boot, via
-  `INITIAL_AUTH_*` (the `provisionInitialAdmin` in auth only creates
-  one when no admin exists yet). The detail of each profile shows the
-  primary user's email.
-- **Blueprints** — "Save as blueprint" saves a profile as a template
-  (name + base). Saved blueprints appear as bases when creating a
-  profile, so a new profile can start from a blueprint in one click.
-- **Clone / Import / Export** — Clone duplicates a stopped profile
-  (new id, slug and port; the data and manifest are copied, the
-  installed runtime is not — the clone installs it on first boot).
-  Export writes a profile export folder (see below); Import reads one
-  back and creates a new profile. Clone and export require the profile
-  to be stopped first.
+- **Start / Stop / Restart** — the detail pane of a running
+  environment has Stop and Restart buttons. Stopping keeps the data,
+  port and credentials; the next start reuses them. The main button
+  reads "Start" when the environment is stopped and "Open" when it is
+  running. Starting shows live progress in the dashboard (the first
+  start installs the runtime and can take a few minutes); if starting
+  fails, the dashboard shows the real error and the log path instead
+  of failing silently.
+- **Environment detail** — the detail pane has Overview, Logs and
+  Utilities sections: local URL (`http://127.0.0.1:<port>`, with
+  Copy), installed runtime version, package count, environment data
+  size, base, admin and last used. Utilities offers View logs, Open
+  environment folder, Open in browser, Save as blueprint, Clone and
+  Export.
+- **One-click creation** — creating a local environment only asks for
+  a name (and a base). The admin is generated for you: username from
+  the environment name, email `<name>@local.thinkiac` and a strong
+  password that is shown once so it can be copied. It is stored with
+  system encryption (`safeStorage`) — never in plain text. Tick "Set
+  the admin manually" to enter a username, email and password (at
+  least 12 characters) yourself. The admin is created on the
+  environment's first boot, via `INITIAL_AUTH_*` (the
+  `provisionInitialAdmin` in auth only creates one when no admin
+  exists yet). The detail of each environment shows the primary
+  user's email.
+- **Blueprints** — "Save as blueprint" saves an environment as a
+  template (name + base). Saved blueprints appear as bases when
+  creating an environment, so a new environment can start from a
+  blueprint in one click.
+- **Clone / Import / Export** — Clone duplicates a stopped
+  environment (new id, slug and port; the data and manifest are
+  copied, the installed runtime is not — the clone installs it on
+  first boot). Export writes an environment export folder (see
+  below); Import reads one back and creates a new environment — the
+  flat "+" button right of "Create environment". Clone and export
+  require the environment to be stopped first. Deleting an
+  environment is fast: the record is removed and the list refreshes
+  immediately, while the data directory is deleted in the background.
 - **Runtime updates** — "Check for updates" compares the installed
   runtime version with the latest ThinkIac release. "Update runtime"
-  (stopped profiles only) removes the installed runtime and installs
-  the bundled — or latest available — runtime; the profile data is
-  untouched.
+  (stopped environments only) removes the installed runtime and
+  installs the bundled — or latest available — runtime; the
+  environment data is untouched.
 
-## Profile export format
+## Cloud environments
+
+Tick "Cloud environment" in the create form to create a cloud
+environment: a name and a link (prefilled with
+`https://thinkiac.cloud/view/auth`). The link is validated so it
+cannot be any arbitrary page: a `thinkiac.cloud` host (including
+subdomains) is trusted as-is; any other host must serve a page whose
+title or metadata names ThinkIac, checked with a short fetch in the
+main process. A link that fails the check is rejected with a clear
+error. Cloud environments open in the system browser.
+
+## Environment export format
 
 An export is a **folder, not a .zip**. The Desktop has no zip-creation
 dependency (only `extract-zip`, which cannot create archives), so
-exporting a profile writes a folder named `<slug>-export` containing:
+exporting an environment writes a folder named `<slug>-export`
+containing:
 
 - `thinkiac-profile.json` — export metadata (name, slug, base, admin
   username/email and the encrypted admin password),
-- `profile.json` and `profile.lock.json` — the profile manifest and lock,
-- `data/` — the profile data, including the Lógos databases.
+- `profile.json` and `profile.lock.json` — the environment manifest
+  and lock,
+- `data/` — the environment data, including the Lógos databases.
 
 The installed runtime, saved ports, logs and boot marker are not
 exported. The admin password is exported only as its `safeStorage`
@@ -65,27 +94,40 @@ user account that exported it; on another machine the admin password
 may need to be reset after import.
 
 The Windows x64 executable includes the local runtime ZIP, with
-`node.exe` and its dependencies. On a profile's first start, the app
-verifies the SHA-256 and extracts the ZIP into
+`node.exe` and its dependencies. On an environment's first start, the
+app verifies the SHA-256 and extracts the ZIP into
 `<userData>/profiles/<id>/runtime/<version>`, and the runtime installs
 the profile generation (the ~52 packages) on first boot. Later starts
 reuse that installation. The Lógos-managed databases live in
 `<userData>/profiles/<id>/data/db`. The ZIP is the same for all
-profiles; the "profile download" is its first boot.
+environments; the "profile download" is its first boot.
+
+The runtime ZIP does not ship the base profile files
+(`profiles/default.json` + `default.lock.json`): the release it was
+built from predates the `profiles/` directory in ThinkIac/ThinkIac,
+and the runtime installer reads the manifest from a file the caller
+supplies. The Desktop therefore provides them: the build bundle
+(`scripts/prepare-runtime-bundle.mjs`) carries them, and
+`ensureRuntime` also repairs an installed runtime that lacks them —
+first from the bundle, otherwise by downloading them from the
+ThinkIac profile distribution. That is what made Start fail with
+"The installed runtime does not include profiles/default.json" on
+fresh installs before this fix.
 
 The window bar lives **outside the content**: a 40px strip at the top
-of the window (profile/mode selector with icon only, pin, minimize,
-maximize, close) and the page starts below it. In fullscreen or in a
-window narrower than 720px, the strip hides and the floating hub
-appears inside the page, with a fade between the two. The shortcut
+of the window (environment/mode selector with icon only, pin,
+minimize, maximize, close) and the page starts below it. In fullscreen
+or in a window narrower than 720px, the strip hides and the floating
+hub appears inside the page, with a fade between the two. The shortcut
 `Ctrl+Shift+L` (`⌘⇧L` on macOS) switches between Cloud and the last
-local profile; `Ctrl+Shift+D` opens the dashboard. The previous mode
-keeps its page and session while the app is open.
+local environment; `Ctrl+Shift+D` opens the dashboard. The previous
+mode keeps its page and session while the app is open.
 
 ## Resetting the admin password
 
-The dashboard has a "Reset password" button. It works only while the
-profile runtime is running, and only if that runtime includes the
+The admin row in the Overview section has a "Reset password" button
+next to the admin username and email. It works only while the
+environment runtime is running, and only if that runtime includes the
 password change from ThinkIac/auth#1 (`POST /auth/change-password`).
 The Desktop logs in with the stored admin credentials, calls
 `POST /auth/change-password` with the stored password as the current
@@ -93,12 +135,12 @@ password and the new password (at least 12 characters), then updates
 the stored copy with `safeStorage` so the next login uses the new one.
 
 Changing the password revokes all of the user's sessions, including
-the current one — log in again with the new password. If the profile
-is not running, the button asks you to start it first; if the runtime
-is too old to have the route, it says to update the runtime instead of
-failing silently. The runtime side is generic, not Desktop-exclusive:
-any authenticated client can call the same route, and the runtime
-also exposes a `change-password` package command.
+the current one — log in again with the new password. If the
+environment is not running, the button asks you to start it first; if
+the runtime is too old to have the route, it says to update the
+runtime instead of failing silently. The runtime side is generic, not
+Desktop-exclusive: any authenticated client can call the same route,
+and the runtime also exposes a `change-password` package command.
 
 ## Integration with views
 
@@ -159,4 +201,3 @@ npm ci
 node scripts/prepare-runtime-bundle.mjs runtime-bundle
 npm run build:win
 ```
-

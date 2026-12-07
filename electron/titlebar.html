@@ -1,13 +1,15 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
   <title>ThinkIac</title>
   <style>
     [data-theme="dark"] {
-      --tk-bg: #111111;
+      --tk-bg: #141414;
       --tk-text: #f5f5f5;
+      --tk-muted: #929292;
+      --tk-surface-2: #262626;
     }
     html, body { margin: 0; padding: 0; height: 100%; }
     body {
@@ -15,7 +17,7 @@
       color: var(--tk-text);
       font: 500 13px/1 system-ui, sans-serif;
       opacity: 1;
-      transition: opacity 200ms ease-out;
+      transition: opacity 220ms ease-out;
       overflow: hidden;
     }
     body.fading-out { opacity: 0; }
@@ -49,13 +51,13 @@
       justify-content: center;
       background: transparent;
       border: none;
-      border-radius: 6px;
+      border-radius: 4px;
       color: inherit;
       opacity: .75;
       cursor: pointer;
-      transition: opacity 200ms ease-out, background 200ms ease-out;
+      transition: opacity 220ms ease-out, background 220ms ease-out;
     }
-    .btn:hover { background: rgba(255, 255, 255, .08); opacity: 1; }
+    .btn:hover { background: var(--tk-surface-2); opacity: 1; }
     .btn.pinned { background: var(--tk-text); color: var(--tk-bg); opacity: 1; }
     .btn.close:hover { background: rgba(255, 90, 90, .25); }
     .btn svg { display: block; }
@@ -68,24 +70,24 @@
       <span class="sep"></span>
       <span class="target" id="target-label">Cloud</span>
     </div>
-    <button class="btn" id="mode" type="button" title="Mudar de perfil">
+    <button class="btn" id="mode" type="button" title="Switch environment">
       <svg id="mode-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"></svg>
     </button>
-    <button class="btn" id="pin" type="button" title="Fixar no topo">
+    <button class="btn" id="pin" type="button" title="Pin on top">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
         <line x1="12" y1="17" x2="12" y2="21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
       </svg>
     </button>
-    <button class="btn" id="min" type="button" title="Minimizar">
+    <button class="btn" id="min" type="button" title="Minimize">
       <svg width="11" height="1" viewBox="0 0 11 1" fill="none" aria-hidden="true">
         <line y1="0.5" x2="11" y2="0.5" stroke="currentColor" stroke-width="1.5"/>
       </svg>
     </button>
-    <button class="btn" id="max" type="button" title="Maximizar">
+    <button class="btn" id="max" type="button" title="Maximize">
       <svg id="max-icon" width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"></svg>
     </button>
-    <button class="btn close" id="close" type="button" title="Fechar">
+    <button class="btn close" id="close" type="button" title="Close">
       <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
         <path d="M1 1L9 9M9 1L1 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
       </svg>

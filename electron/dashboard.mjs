@@ -1,9 +1,10 @@
-// Dashboard renderer, LocalWP-style: dark sidebar with the list
-// (fixed Cloud + local profiles) and light content with the detail of the
-// selected item. Profile creation is one click by default; the admin can
-// be set manually instead.
-const cloudListEl = document.getElementById('cloud-list')
-const profileListEl = document.getElementById('profile-list')
+// Dashboard renderer, Black & White theme: one unified list of
+// environments (local and cloud together) in a dark sidebar, and the
+// detail of the selected environment in a dark content area. Icons are
+// inline Lucide (https://lucide.dev) paths — stroke only, 24x24 grid.
+// Creating a local environment is one click by default; the admin can be
+// set manually instead. A cloud environment is a validated ThinkIac link.
+const environmentListEl = document.getElementById('environment-list')
 const detailEl = document.getElementById('detail')
 const createPanel = document.getElementById('create-panel')
 const createError = document.getElementById('create-error')
@@ -11,6 +12,9 @@ const showCreateButton = document.getElementById('show-create')
 const importButton = document.getElementById('import-profile')
 const createSubmit = document.getElementById('create-submit')
 const createCancel = document.getElementById('create-cancel')
+const cloudToggle = document.getElementById('cloud-toggle')
+const cloudFields = document.getElementById('cloud-fields')
+const localFields = document.getElementById('local-fields')
 const manualAdminCheckbox = document.getElementById('profile-manual-admin')
 const adminFields = document.getElementById('admin-fields')
 const quickHint = document.getElementById('quick-hint')
@@ -23,10 +27,37 @@ if (typeof window.dashboard === 'undefined') {
   throw new Error('window.dashboard missing: the preload did not load.')
 }
 
-let profiles = []
+// Lucide icons (ISC, https://lucide.dev): 24x24, stroke currentColor.
+const ICONS = {
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
+  square: '<rect width="18" height="18" x="3" y="3" rx="2"/>',
+  rotateCw: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+  server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  fileText: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+}
+
+function icon(name, size = 15) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`
+}
+
+let environments = []
 let blueprints = []
-let selected = 'cloud' // 'cloud' | profile id | 'create'
+let selected = 'cloud' // 'cloud' | environment id | 'create'
 let lastCreatedProfileId = null
+let resetOpen = false
+const dismissedStartErrors = new Set()
 
 const esc = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -67,93 +98,86 @@ async function copyText(text, button) {
   }
 }
 
-function sideItem({ key, name, meta, dot, selected: isSelected }) {
-  return `
-  <button type="button" class="side-item${isSelected ? ' selected' : ''}" data-select="${esc(key)}">
-    <span class="dot ${esc(dot)}"></span>
-    <span class="item-text">
-      <span class="item-name">${esc(name)}</span>
-      <span class="item-meta">${esc(meta)}</span>
-    </span>
-  </button>`
+function hostOf(url) {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return url || ''
+  }
 }
 
 function renderSidebar() {
-  cloudListEl.innerHTML = sideItem({
-    key: 'cloud',
-    name: 'Cloud',
-    meta: 'thinkiac.cloud',
-    dot: 'fixed',
-    selected: selected === 'cloud',
-  })
-  profileListEl.innerHTML = profiles.length
-    ? profiles.map((profile) => sideItem({
-      key: profile.id,
-      name: profile.name,
-      meta: `base ${profile.base} · ${profile.running ? 'running' : 'stopped'}`,
-      dot: profile.running ? 'running' : '',
-      selected: selected === profile.id,
-    })).join('')
-    : '<p style="padding: 4px 18px; font-size: 12px; color: var(--side-muted);">No local profiles yet.</p>'
+  environmentListEl.innerHTML = environments.length
+    ? environments.map((env) => {
+      const isCloud = env.kind === 'cloud'
+      const dot = isCloud ? 'cloud' : (env.starting ? 'starting' : (env.running ? 'running' : ''))
+      const meta = isCloud
+        ? hostOf(env.url)
+        : (env.starting ? 'starting…' : (env.running ? 'running' : 'stopped'))
+      return `
+  <button type="button" class="side-item${selected === env.id ? ' selected' : ''}" data-select="${esc(env.id)}">
+    <span class="dot ${dot}"></span>
+    <span class="item-icon">${icon(isCloud ? 'cloud' : 'server', 15)}</span>
+    <span class="item-text">
+      <span class="item-name">${esc(env.name)}</span>
+      <span class="item-meta">${esc(meta)}</span>
+    </span>
+    <span class="badge">${isCloud ? 'Cloud' : 'Local'}</span>
+  </button>`
+    }).join('')
+    : '<p style="padding: 4px 16px; font-size: 12px; color: var(--muted);">No environments yet.</p>'
 }
 
-function cloudDetail() {
+function cloudDetail(env) {
+  const fixed = env.fixed
   return `
-  <p class="eyebrow">Cloud — fixed</p>
-  <h1>Cloud <span class="status fixed"><span class="dot"></span>Always available</span></h1>
-  <p class="subtitle">Your agents in the cloud, at thinkiac.cloud.</p>
+  <p class="eyebrow">Cloud environment</p>
+  <h1>${esc(env.name)} <span class="status cloud"><span class="dot"></span>${fixed ? 'Always available' : 'Cloud link'}</span></h1>
+  <p class="subtitle">${fixed ? 'Your agents in the cloud, at thinkiac.cloud.' : 'A ThinkIac page, opened in your browser.'}</p>
   <div class="actions">
-    <button type="button" class="primary" data-action="open-cloud">Open Cloud</button>
-  </div>
-  <div class="info">
-    <div class="info-row"><span class="label">Address</span><span class="value"><code>thinkiac.cloud</code></span></div>
-    <div class="info-row"><span class="label">Account</span><span class="value">Your Cloud account — sign in happens in the browser.</span></div>
-  </div>`
-}
-
-function profileDetail(profile) {
-  const running = profile.running
-  return `
-  <p class="eyebrow">Local profile</p>
-  <h1>${esc(profile.name)} <span class="status${running ? ' running' : ''}"><span class="dot"></span>${running ? 'Running' : 'Stopped'}</span></h1>
-  <p class="subtitle">base <code>${esc(profile.base)}</code> · ${esc(formatLastUsed(profile.lastUsedAt))}</p>
-  <div class="actions">
-    <button type="button" class="primary" data-action="open">${running ? 'Open' : 'Start'}</button>
-    ${running ? '<button type="button" data-action="stop">Stop</button><button type="button" data-action="restart">Restart</button>' : ''}
-    <button type="button" data-action="reset">Reset password</button>
-    <button type="button" class="danger" data-action="delete">Delete</button>
+    ${fixed
+      ? `<button type="button" class="primary" data-action="open-cloud">${icon('cloud')} Open Cloud</button>`
+      : `<button type="button" class="primary" data-action="open-browser-cloud">${icon('external')} Open in browser</button>`}
+    ${fixed ? '' : `<button type="button" class="danger" data-action="delete">${icon('trash')} Delete</button>`}
   </div>
   <p class="section-title">Overview</p>
   <div class="info">
-    <div class="info-row"><span class="label">Local URL</span><span class="value">${profile.localUrl ? `<code>${esc(profile.localUrl)}</code> <button type="button" data-action="copy-url" data-value="${esc(profile.localUrl)}">Copy</button>` : 'Not started yet'}</span></div>
-    <div class="info-row"><span class="label">Runtime version</span><span class="value">${profile.runtimeVersion ? `<code>${esc(profile.runtimeVersion)}</code>` : 'Not installed yet'}</span></div>
-    <div class="info-row"><span class="label">Packages</span><span class="value">${profile.packageCount == null ? 'Unknown' : esc(profile.packageCount)}</span></div>
-    <div class="info-row"><span class="label">Data size</span><span class="value">${esc(formatBytes(profile.diskSizeBytes))}</span></div>
-    <div class="info-row"><span class="label">Base</span><span class="value"><code>${esc(profile.base)}</code></span></div>
-    <div class="info-row"><span class="label">Admin</span><span class="value" data-admin-line><code>${esc(profile.adminUsername)}</code> · ${esc(profile.adminEmail)}</span></div>
-    <div class="info-row"><span class="label">Last used</span><span class="value">${esc(formatLastUsed(profile.lastUsedAt))}</span></div>
-    <div class="info-row"><span class="label">Status</span><span class="value">${running ? 'Running' : 'Stopped'}</span></div>
+    <div class="info-row"><span class="label">Address</span><span class="value"><code>${esc(env.url)}</code></span></div>
+    ${fixed ? '<div class="info-row"><span class="label">Account</span><span class="value">Your Cloud account — sign in happens in the browser.</span></div>' : ''}
+  </div>`
+}
+
+function localDetail(env) {
+  const running = env.running
+  const starting = env.starting
+  const startError = env.startError && !dismissedStartErrors.has(env.id) ? env.startError : null
+  const status = starting
+    ? '<span class="status starting"><span class="dot"></span>Starting</span>'
+    : `<span class="status${running ? ' running' : ''}"><span class="dot"></span>${running ? 'Running' : 'Stopped'}</span>`
+  return `
+  <p class="eyebrow">Environment</p>
+  <h1>${esc(env.name)} ${status}</h1>
+  <p class="subtitle">base <code>${esc(env.base)}</code> · ${esc(formatLastUsed(env.lastUsedAt))}</p>
+  ${starting ? `<div class="banner progress"><span class="spinner"></span><span class="banner-text">Starting… ${starting.step && starting.total ? `(${starting.step}/${starting.total}) ` : ''}${esc(starting.message || '')} The first start can take a few minutes.</span></div>` : ''}
+  ${startError ? `<div class="banner error"><span class="banner-text">Could not start: ${esc(startError.message)}${startError.logPath ? `<br><code>${esc(startError.logPath)}</code>` : ''}</span><button type="button" data-action="open-log">View logs</button><button type="button" data-action="dismiss-start-error" aria-label="Dismiss">${icon('x')}</button></div>` : ''}
+  <div class="actions">
+    <button type="button" class="primary" data-action="open">${icon('play')} ${running ? 'Open' : 'Start'}</button>
+    ${running ? `<button type="button" data-action="stop">${icon('square')} Stop</button><button type="button" data-action="restart">${icon('rotateCw')} Restart</button>` : ''}
+    <button type="button" class="danger" data-action="delete">${icon('trash')} Delete</button>
   </div>
-  <p class="section-title">Logs</p>
-  <div class="actions" style="margin-top:0;">
-    <button type="button" data-action="open-log">View logs</button>
-    <button type="button" data-action="open-folder">Open profile folder</button>
-    ${running ? '<button type="button" data-action="open-browser">Open in browser</button>' : ''}
+  <p class="section-title">Overview</p>
+  <div class="info">
+    <div class="info-row"><span class="label">Local URL</span><span class="value">${env.localUrl ? `<code>${esc(env.localUrl)}</code> <button type="button" data-action="copy-url" data-value="${esc(env.localUrl)}">${icon('copy')} Copy</button>` : 'Not started yet'}</span></div>
+    <div class="info-row"><span class="label">Runtime version</span><span class="value">${env.runtimeVersion ? `<code>${esc(env.runtimeVersion)}</code>` : 'Not installed yet'}</span></div>
+    <div class="info-row"><span class="label">Packages</span><span class="value">${env.packageCount == null ? 'Unknown' : esc(env.packageCount)}</span></div>
+    <div class="info-row"><span class="label">Data size</span><span class="value">${esc(formatBytes(env.diskSizeBytes))}</span></div>
+    <div class="info-row"><span class="label">Base</span><span class="value"><code>${esc(env.base)}</code></span></div>
+    <div class="info-row"><span class="label">Admin</span><span class="value" data-admin-line><code>${esc(env.adminUsername)}</code> · ${esc(env.adminEmail)}<span class="row-actions"><button type="button" data-action="reset">${icon('lock')} Reset password</button></span></span></div>
+    <div class="info-row"><span class="label">Last used</span><span class="value">${esc(formatLastUsed(env.lastUsedAt))}</span></div>
+    <div class="info-row"><span class="label">Status</span><span class="value">${starting ? 'Starting' : (running ? 'Running' : 'Stopped')}</span></div>
   </div>
-  <p class="section-title">Utilities</p>
-  <div class="actions" style="margin-top:0;">
-    <button type="button" data-action="save-blueprint">Save as blueprint</button>
-    <button type="button" data-action="clone">Clone</button>
-    <button type="button" data-action="export">Export…</button>
-  </div>
-  <p class="section-title">Runtime</p>
-  <div class="actions" style="margin-top:0;">
-    <button type="button" data-action="check-update">Check for updates</button>
-    <button type="button" data-action="update-runtime" ${running ? 'disabled title="Stop the profile first"' : ''}>Update runtime</button>
-  </div>
-  <p class="result" data-update-result hidden></p>
-  <div class="reset-form" data-reset-form hidden>
-    <p class="note">The profile must be running. The new password must be at least 12 characters. Changing it invalidates all sessions — you will need to log in again with the new password.</p>
+  <div class="reset-form" data-reset-form ${resetOpen ? '' : 'hidden'}>
+    <p class="note">The environment must be running. The new password must be at least 12 characters. Changing it invalidates all sessions — you will need to log in again with the new password.</p>
     <div class="field">
       <label>New password</label>
       <input type="password" data-reset-password autocomplete="new-password" placeholder="New admin password">
@@ -167,7 +191,25 @@ function profileDetail(profile) {
       <button type="button" data-action="reset-cancel">Cancel</button>
     </div>
     <p class="result" data-reset-result hidden></p>
-  </div>`
+  </div>
+  <p class="section-title">Logs</p>
+  <div class="actions" style="margin-top:0;">
+    <button type="button" data-action="open-log">${icon('fileText')} View logs</button>
+    <button type="button" data-action="open-folder">${icon('folder')} Open environment folder</button>
+    ${running ? `<button type="button" data-action="open-browser">${icon('external')} Open in browser</button>` : ''}
+  </div>
+  <p class="section-title">Utilities</p>
+  <div class="actions" style="margin-top:0;">
+    <button type="button" data-action="save-blueprint">${icon('bookmark')} Save as blueprint</button>
+    <button type="button" data-action="clone">${icon('copy')} Clone</button>
+    <button type="button" data-action="export">${icon('download')} Export…</button>
+  </div>
+  <p class="section-title">Runtime</p>
+  <div class="actions" style="margin-top:0;">
+    <button type="button" data-action="check-update">${icon('refresh')} Check for updates</button>
+    <button type="button" data-action="update-runtime" ${running ? 'disabled title="Stop the environment first"' : ''}>${icon('download')} Update runtime</button>
+  </div>
+  <p class="result" data-update-result hidden></p>`
 }
 
 function renderDetail() {
@@ -176,18 +218,14 @@ function renderDetail() {
     detailEl.innerHTML = ''
     return
   }
-  if (selected === 'cloud') {
-    detailEl.innerHTML = cloudDetail()
-    return
-  }
-  const profile = profiles.find((item) => item.id === selected)
-  if (!profile) {
-    detailEl.innerHTML = profiles.length
+  const env = environments.find((item) => item.id === selected)
+  if (!env) {
+    detailEl.innerHTML = environments.length
       ? ''
-      : '<p class="empty">No local profiles yet. Create the first one — quick create only asks for a name.</p>'
+      : '<p class="empty">No environments yet. Create the first one — quick create only asks for a name.</p>'
     return
   }
-  detailEl.innerHTML = profileDetail(profile)
+  detailEl.innerHTML = env.kind === 'cloud' ? cloudDetail(env) : localDetail(env)
 }
 
 function render() {
@@ -197,23 +235,23 @@ function render() {
 
 async function refresh() {
   const data = await window.dashboard.listProfiles()
-  if (!data || !Array.isArray(data.profiles)) {
-    detailEl.innerHTML = '<p class="empty">Could not load the profiles.</p>'
+  if (!data || !Array.isArray(data.environments)) {
+    detailEl.innerHTML = '<p class="empty">Could not load the environments.</p>'
     return
   }
-  profiles = data.profiles
-  if (selected !== 'cloud' && selected !== 'create' && !profiles.some((item) => item.id === selected)) {
-    selected = profiles[0]?.id ?? 'cloud'
+  environments = data.environments
+  if (selected !== 'create' && !environments.some((item) => item.id === selected)) {
+    selected = environments[0]?.id ?? 'cloud'
   }
   render()
   // Primary user email confirmed with the runtime, when it is running.
-  const current = profiles.find((item) => item.id === selected)
-  if (current?.running) {
+  const current = environments.find((item) => item.id === selected)
+  if (current?.kind === 'local' && current?.running) {
     try {
       const live = await window.dashboard.getPrimaryUser(current.id)
       if (live?.email && live.email !== current.adminEmail) {
         const line = detailEl.querySelector('[data-admin-line]')
-        if (line) line.innerHTML = `<code>${esc(live.username || current.adminUsername)}</code> · ${esc(live.email)}`
+        if (line) line.innerHTML = `<code>${esc(live.username || current.adminUsername)}</code> · ${esc(live.email)}<span class="row-actions"><button type="button" data-action="reset">${icon('lock')} Reset password</button></span>`
       }
     } catch {}
   }
@@ -251,7 +289,7 @@ function showCreate() {
 }
 
 function hideCreate() {
-  selected = profiles[0]?.id ?? 'cloud'
+  selected = environments[0]?.id ?? 'cloud'
   render()
 }
 
@@ -261,16 +299,23 @@ function toggleAdminFields() {
   quickHint.hidden = manual
 }
 
+function toggleCloudFields() {
+  const isCloud = cloudToggle.checked
+  cloudFields.hidden = !isCloud
+  localFields.hidden = isCloud
+}
+
 showCreateButton.addEventListener('click', showCreate)
 createCancel.addEventListener('click', hideCreate)
 manualAdminCheckbox.addEventListener('change', toggleAdminFields)
+cloudToggle.addEventListener('change', toggleCloudFields)
 importButton.addEventListener('click', async () => {
   importButton.disabled = true
   try {
     const result = await window.dashboard.importProfile()
     if (result?.canceled) return
     if (!result?.ok) {
-      alert(result?.error || 'Could not import the profile.')
+      alert(result?.error || 'Could not import the environment.')
       return
     }
     await refresh()
@@ -289,6 +334,7 @@ document.querySelector('.sidebar').addEventListener('click', (event) => {
   const item = event.target.closest('[data-select]')
   if (!item) return
   selected = item.dataset.select
+  resetOpen = false
   quickResult.hidden = true
   render()
 })
@@ -314,10 +360,34 @@ createSubmit.addEventListener('click', async () => {
     setFieldError('field-username', '')
     setFieldError('field-email', '')
     setFieldError('field-password', '')
+    setFieldError('field-url', '')
     createError.classList.remove('show')
+    const name = document.getElementById('profile-name').value
+    if (cloudToggle.checked) {
+      const result = await window.dashboard.createCloudEnvironment({
+        name,
+        url: document.getElementById('cloud-url').value,
+      })
+      if (!result?.ok) {
+        if (result?.field === 'name') setFieldError('field-name', result.error)
+        else if (result?.field === 'url') setFieldError('field-url', result.error)
+        else {
+          createError.textContent = result?.error || 'Could not create the environment.'
+          createError.classList.add('show')
+        }
+        return
+      }
+      document.getElementById('profile-name').value = ''
+      await refresh()
+      if (result.profile?.id) {
+        selected = result.profile.id
+        render()
+      }
+      return
+    }
     const quick = !manualAdminCheckbox.checked
     const data = {
-      name: document.getElementById('profile-name').value,
+      name,
       base: document.getElementById('profile-base').value,
       quick,
     }
@@ -335,7 +405,7 @@ createSubmit.addEventListener('click', async () => {
       else if (result?.field === 'email') setFieldError('field-email', result.error)
       else if (result?.field === 'password') setFieldError('field-password', result.error)
       else {
-        createError.textContent = result?.error || 'Could not create the profile.'
+        createError.textContent = result?.error || 'Could not create the environment.'
         createError.classList.add('show')
       }
       return
@@ -370,13 +440,28 @@ detailEl.addEventListener('click', async (event) => {
     try { await window.dashboard.openCloud() } finally { button.disabled = false }
     return
   }
+  if (action === 'open-browser-cloud') {
+    const env = environments.find((item) => item.id === selected)
+    if (!env) return
+    button.disabled = true
+    try {
+      const result = await window.dashboard.openCloudEnvironment(env.id)
+      if (!result?.ok) alert(result?.error || 'Could not open the link.')
+    } finally { button.disabled = false }
+    return
+  }
   if (action === 'copy-url') {
     copyText(button.dataset.value, button)
     return
   }
-  const profile = profiles.find((item) => item.id === selected)
-  if (!profile) return
-  const id = profile.id
+  if (action === 'dismiss-start-error') {
+    dismissedStartErrors.add(selected)
+    render()
+    return
+  }
+  const env = environments.find((item) => item.id === selected)
+  if (!env) return
+  const id = env.id
   if (action === 'open') {
     button.disabled = true
     try { await window.dashboard.openProfile(id) } finally { button.disabled = false }
@@ -410,8 +495,8 @@ detailEl.addEventListener('click', async (event) => {
   if (action === 'save-blueprint') {
     button.disabled = true
     try {
-      const result = await window.dashboard.saveBlueprint(id, `${profile.name} blueprint`)
-      alert(result?.ok ? `Blueprint "${result.blueprint.name}" saved. It now appears as a base when creating a profile.` : (result?.error || 'Could not save the blueprint.'))
+      const result = await window.dashboard.saveBlueprint(id, `${env.name} blueprint`)
+      alert(result?.ok ? `Blueprint "${result.blueprint.name}" saved. It now appears as a base when creating an environment.` : (result?.error || 'Could not save the blueprint.'))
     } finally { button.disabled = false }
     return
   }
@@ -420,7 +505,7 @@ detailEl.addEventListener('click', async (event) => {
     try {
       const result = await window.dashboard.cloneProfile(id)
       if (!result?.ok) {
-        alert(result?.error || 'Could not clone the profile.')
+        alert(result?.error || 'Could not clone the environment.')
         return
       }
       await refresh()
@@ -436,7 +521,7 @@ detailEl.addEventListener('click', async (event) => {
     try {
       const result = await window.dashboard.exportProfile(id)
       if (result?.canceled) return
-      alert(result?.ok ? `Profile exported to:\n${result.path}` : (result?.error || 'Could not export the profile.'))
+      alert(result?.ok ? `Environment exported to:\n${result.path}` : (result?.error || 'Could not export the environment.'))
     } finally { button.disabled = false }
     return
   }
@@ -452,7 +537,7 @@ detailEl.addEventListener('click', async (event) => {
           updateResult.textContent = result?.error || 'Could not check for updates.'
         } else if (result.updateAvailable) {
           updateResult.className = 'result'
-          updateResult.textContent = `Update available: installed ${result.installed ?? 'none'}, latest ${result.latest}. Stop the profile and use "Update runtime".`
+          updateResult.textContent = `Update available: installed ${result.installed ?? 'none'}, latest ${result.latest}. Stop the environment and use "Update runtime".`
         } else {
           updateResult.className = 'result ok'
           updateResult.textContent = `The runtime is up to date (${result.installed}).`
@@ -467,7 +552,7 @@ detailEl.addEventListener('click', async (event) => {
           updateResult.textContent = result?.error || 'Could not update the runtime.'
         } else {
           updateResult.className = 'result ok'
-          updateResult.textContent = `Runtime updated to ${result.version}. Start the profile to use it.`
+          updateResult.textContent = `Runtime updated to ${result.version}. Start the environment to use it.`
           await refresh()
         }
       }
@@ -480,14 +565,14 @@ detailEl.addEventListener('click', async (event) => {
       button.textContent = 'Confirm delete?'
       setTimeout(() => {
         button.classList.remove('armed')
-        button.textContent = 'Delete'
+        button.innerHTML = `${icon('trash')} Delete`
       }, 4000)
       return
     }
     button.disabled = true
     try {
       const result = await window.dashboard.deleteProfile(id)
-      if (!result?.ok) alert(result?.error || 'Could not delete the profile.')
+      if (!result?.ok) alert(result?.error || 'Could not delete the environment.')
       selected = 'cloud'
       await refresh()
     } finally { button.disabled = false }
@@ -496,13 +581,17 @@ detailEl.addEventListener('click', async (event) => {
   const resetForm = detailEl.querySelector('[data-reset-form]')
   const resetResult = detailEl.querySelector('[data-reset-result]')
   if (action === 'reset') {
-    resetForm.hidden = !resetForm.hidden
-    resetResult.hidden = true
-    resetResult.textContent = ''
+    resetOpen = !resetOpen
+    if (resetForm) resetForm.hidden = !resetOpen
+    if (resetResult) {
+      resetResult.hidden = true
+      resetResult.textContent = ''
+    }
     return
   }
   if (action === 'reset-cancel') {
-    resetForm.hidden = true
+    resetOpen = false
+    if (resetForm) resetForm.hidden = true
     return
   }
   if (action === 'reset-submit') {
@@ -542,5 +631,5 @@ detailEl.addEventListener('click', async (event) => {
 })
 
 toggleAdminFields()
+toggleCloudFields()
 refresh()
-
