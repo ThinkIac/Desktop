@@ -1,56 +1,111 @@
 # ThinkIac Desktop
 
-O ThinkIac Desktop abre no **dashboard**: Cloud como opção fixa no topo e
-perfis locais por baixo — cada perfil é um ambiente local completo (dados,
-porta, log e administrador próprios), baseado no perfil `default` do
-ThinkIac. Clicar num perfil arranca-o (ou abre-o, se já estiver a correr);
-clicar no Cloud abre a janela Cloud. Fechar uma janela de conteúdo volta ao
-dashboard; fechar o dashboard sai do aplicativo.
+ThinkIac Desktop opens on the **dashboard**: Cloud as a fixed option at
+the top and local profiles below — each profile is a complete local
+environment (its own data, port, log and admin), based on the `default`
+ThinkIac profile. Clicking a profile starts it (or opens it, if it is
+already running); clicking Cloud opens the Cloud window. Closing a
+content window goes back to the dashboard; closing the dashboard quits
+the app.
 
-Criar um perfil pede nome, base (`default`) e o administrador (utilizador,
-e-mail e senha, mínimo de 12 caracteres). A senha fica guardada com a
-criptografia do sistema (`safeStorage`) — nunca em texto simples — e o
-admin nasce no primeiro boot do perfil, via `INITIAL_AUTH_*` (o
-`provisionInitialAdmin` do auth só cria se ainda não houver admin). No
-detalhe de cada perfil vê-se o e-mail do utilizador primário.
+## Local profiles, LocalWP-style
 
-O executável Windows x64 inclui o ZIP do runtime local, com `node.exe` e as
-dependências. No primeiro arranque de um perfil, o aplicativo verifica o
-SHA-256 e extrai o ZIP em `<userData>/profiles/<id>/runtime/<versão>`, e o
-runtime instala a geração do perfil (os ~52 pacotes) no primeiro boot. As
-próximas aberturas usam essa instalação. Os bancos gerenciados pelo Lógos
-ficam em `<userData>/profiles/<id>/data/db`. O ZIP é o mesmo para todos os
-perfis; o "download do perfil" é o primeiro boot dele.
+Like LocalWP manages WordPress sites, the Desktop manages local
+ThinkIac profiles from the dashboard sidebar:
 
-A barra da janela vive **fora do conteúdo**: uma faixa de 40px no topo da
-janela (seletor de perfil/modo só com ícone, fixar, minimizar, maximizar,
-fechar) e a página começa abaixo dela. Em fullscreen ou janela com menos de
-720px de largura, a faixa some e aparece o hub flutuante dentro da página,
-com fade entre os dois. O atalho `Ctrl+Shift+L` (`⌘⇧L` no macOS) alterna
-entre Cloud e o último perfil local; `Ctrl+Shift+D` abre o dashboard. O
-modo anterior guarda a página e a sessão enquanto o aplicativo está aberto.
+- **Start / Stop / Restart** — the detail pane of a running profile has
+  Stop and Restart buttons. Stopping keeps the data, port and
+  credentials; the next start reuses them. The main button reads
+  "Start" when the profile is stopped and "Open" when it is running.
+- **Profile detail** — the detail pane has Overview, Logs and Utilities
+  sections: local URL (`http://127.0.0.1:<port>`, with Copy), installed
+  runtime version, package count, profile data size, base, admin and
+  last used. Utilities offers View logs, Open profile folder, Open in
+  browser, Save as blueprint, Clone and Export.
+- **One-click creation** — creating a profile only asks for a name (and
+  a base). The admin is generated for you: username from the profile
+  name, email `<name>@local.thinkiac` and a strong password that is
+  shown once so it can be copied. It is stored with system encryption
+  (`safeStorage`) — never in plain text. Tick "Set the admin manually"
+  to enter a username, email and password (at least 12 characters)
+  yourself. The admin is created on the profile's first boot, via
+  `INITIAL_AUTH_*` (the `provisionInitialAdmin` in auth only creates
+  one when no admin exists yet). The detail of each profile shows the
+  primary user's email.
+- **Blueprints** — "Save as blueprint" saves a profile as a template
+  (name + base). Saved blueprints appear as bases when creating a
+  profile, so a new profile can start from a blueprint in one click.
+- **Clone / Import / Export** — Clone duplicates a stopped profile
+  (new id, slug and port; the data and manifest are copied, the
+  installed runtime is not — the clone installs it on first boot).
+  Export writes a profile export folder (see below); Import reads one
+  back and creates a new profile. Clone and export require the profile
+  to be stopped first.
+- **Runtime updates** — "Check for updates" compares the installed
+  runtime version with the latest ThinkIac release. "Update runtime"
+  (stopped profiles only) removes the installed runtime and installs
+  the bundled — or latest available — runtime; the profile data is
+  untouched.
 
-## Redefinir a senha do administrador
+## Profile export format
 
-O dashboard tem o botão "Redefinir senha" com o contrato pronto
-(validação + IPC), mas o runtime atual não expõe troca de senha: não há rota
-HTTP (`POST /auth/update-user` só aceita nome, e-mail, username e role) nem
-comando CLI (`bin/think.js` só tem `engineer:*`, `start`, `profile:install`
-e `profile:update`). O `manageUserCommand` existe e é testado no pacote auth,
-mas sem via de invocação externa. Falta expor o comando no ThinkIac/auth
-para o Desktop o chamar com o runtime do perfil a correr.
+An export is a **folder, not a .zip**. The Desktop has no zip-creation
+dependency (only `extract-zip`, which cannot create archives), so
+exporting a profile writes a folder named `<slug>-export` containing:
 
-## Integração com views
+- `thinkiac-profile.json` — export metadata (name, slug, base, admin
+  username/email and the encrypted admin password),
+- `profile.json` and `profile.lock.json` — the profile manifest and lock,
+- `data/` — the profile data, including the Lógos databases.
 
-O preload fornece `window.thinkiacDesktop.mode` e
-`window.switchMode(mode?)` para a página principal de uma origem ThinkIac
-autorizada. Use `'local'` ou `'cloud'` para pedir um destino explícito. Sem
-argumento, a função alterna o modo. O retorno é uma promessa que resolve para
-`true` quando o destino está ativo e `false` quando a troca falha ou a
-solicitação é recusada.
+The installed runtime, saved ports, logs and boot marker are not
+exported. The admin password is exported only as its `safeStorage`
+encrypted blob, so an import only works fully on the same machine and
+user account that exported it; on another machine the admin password
+may need to be reset after import.
 
-Em uma view Svelte renderizada pelo Lógos, detecte a ponte em `onMount` e
-chame a ação no handler do botão:
+The Windows x64 executable includes the local runtime ZIP, with
+`node.exe` and its dependencies. On a profile's first start, the app
+verifies the SHA-256 and extracts the ZIP into
+`<userData>/profiles/<id>/runtime/<version>`, and the runtime installs
+the profile generation (the ~52 packages) on first boot. Later starts
+reuse that installation. The Lógos-managed databases live in
+`<userData>/profiles/<id>/data/db`. The ZIP is the same for all
+profiles; the "profile download" is its first boot.
+
+The window bar lives **outside the content**: a 40px strip at the top
+of the window (profile/mode selector with icon only, pin, minimize,
+maximize, close) and the page starts below it. In fullscreen or in a
+window narrower than 720px, the strip hides and the floating hub
+appears inside the page, with a fade between the two. The shortcut
+`Ctrl+Shift+L` (`⌘⇧L` on macOS) switches between Cloud and the last
+local profile; `Ctrl+Shift+D` opens the dashboard. The previous mode
+keeps its page and session while the app is open.
+
+## Resetting the admin password
+
+The dashboard has a "Reset password" button with the contract ready
+(validation + IPC), but the current runtime does not expose password
+change: there is no HTTP route (`POST /auth/update-user` only accepts
+name, email, username and role) and no CLI command (`bin/think.js`
+only has `engineer:*`, `start`, `profile:install` and
+`profile:update`). `manageUserCommand` exists and is tested in the auth
+package, but it has no external invocation path. Exposing the command
+in ThinkIac/auth is the remaining step before the Desktop can call it
+with the profile runtime running. Until then the button returns a
+clear error explaining this instead of failing silently.
+
+## Integration with views
+
+The preload provides `window.thinkiacDesktop.mode` and
+`window.switchMode(mode?)` for the main page of an authorized ThinkIac
+origin. Use `'local'` or `'cloud'` to request an explicit destination.
+Without an argument, the function switches mode. The return is a
+promise that resolves to `true` when the destination is active and
+`false` when the switch fails or the request is refused.
+
+In a Svelte view rendered by Lógos, detect the bridge in `onMount` and
+call the action in the button handler:
 
 ```svelte
 <script>
@@ -64,27 +119,35 @@ chame a ação no handler do botão:
 </script>
 
 {#if canOpenLocal}
-  <button on:click={() => window.switchMode?.('local')}>Abrir modo local</button>
+  <button on:click={() => window.switchMode?.('local')}>Open local mode</button>
 {/if}
 ```
 
-## Desenvolvimento
+## Development
 
 ```bash
 npm ci
 npm start
 ```
 
-Em desenvolvimento no Windows x64, o Electron reutiliza uma instalação validada
-ou baixa uma release compatível. Para usar um runtime de desenvolvimento já
-iniciado, aponte `THINKIAC_DESKTOP_LOCAL_URL` para sua origem HTTP em
-`127.0.0.1` com porta explícita. Ele deve responder a `GET /__ready`.
+In development on Windows x64, Electron reuses a validated
+installation or downloads a compatible release. To use an already
+started development runtime, point `THINKIAC_DESKTOP_LOCAL_URL` at its
+HTTP origin on `127.0.0.1` with an explicit port. It must answer
+`GET /__ready`.
+
+Check the code without starting Electron:
+
+```bash
+npm test
+npm run check
+```
 
 ## Windows
 
-O workflow **Build Windows** incorpora uma release compatível, verifica o
-checksum e publica `ThinkIac-<versão>-win-x64.exe` em uma pré-release. Em Windows
-x64, o mesmo build pode ser executado com:
+The **Build Windows** workflow embeds a compatible release, verifies
+the checksum and publishes `ThinkIac-<version>-win-x64.exe` as a
+pre-release. On Windows x64, the same build can be run with:
 
 ```bash
 npm ci

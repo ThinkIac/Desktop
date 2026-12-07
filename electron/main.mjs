@@ -1,29 +1,43 @@
 import { app, BaseWindow, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell, WebContentsView } from 'electron'
 import { createServer } from 'node:net'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createCloudIntegration, isCloudUrl } from './cloud.mjs'
-import { ensureRuntime, openRuntimeLog, resolveReadyTimeout, startRuntime, waitForReady } from './runtime-manager.mjs'
+import { directorySize, ensureRuntime, installedRuntimeInfo, latestRuntimeRelease, openRuntimeLog, resolveReadyTimeout, startRuntime, waitForReady } from './runtime-manager.mjs'
 import {
+  buildExportMetadata,
+  copyProfileContents,
+  createCloneRecord,
   createProfile,
+  createProfileFromExport,
+  createQuickProfile,
   decryptAdminPassword,
+  deleteBlueprint,
   ensureProfileManifest,
+  listBlueprints,
   loadProfiles,
   markProfileUsed,
+  packageCountFromLockText,
   profileDataDir,
+  profileLockPath,
+  profileLogPath,
+  profilePortPath,
   profileRootDir,
   removeProfileDir,
   removeProfileRecord,
+  saveBlueprint,
+  validateExportMetadata,
   validatePassword,
 } from './profiles.mjs'
 
-// Faixa de título (~40px) com os controlos fora do conteúdo. O shell usa
-// height: 100dvh — uma margem CSS no body criaria overflow em baixo — por
-// isso a "margem" é ao nível da janela: a faixa é uma WebContentsView e o
-// conteúdo tem bounds a começar em y=40. Em fullscreen ou janela estreita
-// a faixa some e aparece o hub flutuante dentro da página (fallback).
+// Title bar (~40px) with the controls outside the content. The shell uses
+// height: 100dvh — a CSS margin on the body would create overflow at the
+// bottom — so the "margin" is at window level: the bar is a
+// WebContentsView and the content bounds start at y=40. In fullscreen or
+// in a window narrower than 720px the bar hides and the floating hub
+// inside the page appears (fallback).
 const TITLEBAR_HEIGHT = 40
 const NARROW_WIDTH = 720
 
@@ -34,7 +48,7 @@ let pendingDashboardCreate = false
 const windows = new Map()
 // profileId -> { child, origin, logPath, port, profile }
 const localRuntimes = new Map()
-let profilesStore = { version: 1, profiles: [] }
+let profilesStore = { version: 1, profiles: [], blueprints: [] }
 let activeTarget = null // 'cloud' | 'local:<profileId>' | null (dashboard)
 let lastLocalTarget = null
 let transition
@@ -84,8 +98,8 @@ async function localPort(rootDir) {
   return port
 }
 
-// Porta MCP por perfil: tenta reutilizar a guardada, senão procura uma
-// livre a partir de 3333 e persiste-a. Cada perfil a correr precisa da sua.
+// MCP port per profile: reuses the saved one, otherwise looks for a free
+// port starting at 3333 and persists it. Each running profile needs its own.
 async function localMcpPort(rootDir) {
   const portFile = join(rootDir, 'mcp-port')
   let previous
@@ -116,7 +130,7 @@ async function loadWindow(webContents, url, firstLoad) {
     await Promise.race([
       Promise.all([webContents.loadURL(url), painted]),
       new Promise((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('A página demorou demais para carregar.')), 30_000)
+        timeout = setTimeout(() => reject(new Error('The page took too long to load.')), 30_000)
       }),
     ])
   } finally {
@@ -129,18 +143,18 @@ async function localUrl(profile, { reportProgress, onSoftTimeout, cancelSignal }
   if (developmentUrl) {
     const url = new URL(developmentUrl)
     if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password) {
-      throw new Error('Use um endereço HTTP de desenvolvimento em 127.0.0.1 com porta explícita.')
+      throw new Error('Use a development HTTP address on 127.0.0.1 with an explicit port.')
     }
     const ready = await waitForReady({ port: Number(url.port), readinessPath: '/__ready', onSoftTimeout, cancelSignal, onProgress: reportProgress })
     const href = new URL('/view/auth/Login?next=%2Fview%2Fshell%2FIndex', ready).href
     const origin = new URL(ready).origin
-    // Em dev o Runtime não é gerido pelo Desktop (processo externo), mas
-    // fica registado para não arrancar de novo a cada troca de alvo.
+    // In dev the runtime is not managed by the Desktop (external process),
+    // but it stays registered so it is not started again on each target switch.
     localRuntimes.set(profile.id, { child: null, origin, logPath: null, port: Number(url.port), profile })
     return { url: href, origin, logPath: null }
   }
   if (process.platform !== 'win32' || process.arch !== 'x64') {
-    throw new Error('O runtime local empacotado requer Windows x64.')
+    throw new Error('The packaged local runtime requires Windows x64.')
   }
   const rootDir = profileRootDir(userDataDir(), profile)
   const dataDir = profileDataDir(userDataDir(), profile)
@@ -151,29 +165,29 @@ async function localUrl(profile, { reportProgress, onSoftTimeout, cancelSignal }
     bundledDir: app.isPackaged ? join(process.resourcesPath, 'runtime-bundle') : undefined,
     onProgress: reportProgress,
   })
-  // O manifesto do perfil (cópia do default com o nome do perfil) tem de
-  // existir antes do arranque: o launcher resolve o lock pelo caminho
+  // The profile manifest (a copy of default with the profile name) must
+  // exist before startup: the launcher resolves the lock by path
   // (profile.json -> profile.lock.json).
   const { profileFile } = await ensureProfileManifest({
     installedDir: installed.directory,
     rootDir,
     slug: profile.slug,
   })
-  // Boot frio (Runtime acabado de instalar, ou nunca inicializado com sucesso
-  // antes) tem prazo de 600 s; boot quente, 120 s.
+  // Cold boot (freshly installed runtime, or never booted successfully
+  // before) has a 600 s deadline; warm boot, 120 s.
   const coldBoot = installed.freshInstall || !existsSync(bootedMarker)
   const port = await localPort(rootDir)
   const mcpPort = process.env.MCP_PORT ? undefined : await localMcpPort(rootDir)
   const { path: logPath, stream: logStream } = await openRuntimeLog(rootDir)
-  // O admin inicial só nasce no primeiro boot do perfil: o
-  // provisionInitialAdmin do auth só cria se ainda não houver admin.
+  // The initial admin is only born on the profile's first boot: the
+  // provisionInitialAdmin in auth only creates one when no admin exists.
   let initialAdmin
   if (!existsSync(bootedMarker)) {
     try {
       const password = decryptAdminPassword(safeStorage, profile.adminPasswordEncrypted)
       initialAdmin = { username: profile.adminUsername, email: profile.adminEmail, password, name: profile.adminUsername }
     } catch (error) {
-      console.warn(`Não foi possível ler a senha do admin do perfil "${profile.name}": ${error.message}`)
+      console.warn(`Could not read the admin password of profile "${profile.name}": ${error.message}`)
     }
   }
   const child = startRuntime({
@@ -196,7 +210,7 @@ async function localUrl(profile, { reportProgress, onSoftTimeout, cancelSignal }
     }
   })
   localRuntimes.set(profile.id, { child, origin: null, logPath, port, profile })
-  reportProgress({ step: 5, total: 5, message: 'Iniciando Runtime local…' })
+  reportProgress({ step: 5, total: 5, message: 'Starting the local runtime…' })
   const ready = await waitForReady({
     port,
     readinessPath: installed.runtime.readinessPath,
@@ -212,9 +226,9 @@ async function localUrl(profile, { reportProgress, onSoftTimeout, cancelSignal }
   return { url: new URL('/view/auth/Login?next=%2Fview%2Fshell%2FIndex', ready).href, origin, logPath }
 }
 
-// E-mail do utilizador primário: confirmado com o runtime quando está a
-// correr (login com as credenciais guardadas + GET /auth/users); senão,
-// o que ficou guardado na criação do perfil.
+// Primary user email: confirmed with the runtime when it is running
+// (login with the stored credentials + GET /auth/users); otherwise, what
+// was stored when the profile was created.
 async function getPrimaryUser(profileId) {
   const profile = findProfile(profileId)
   if (!profile) return null
@@ -240,12 +254,67 @@ async function getPrimaryUser(profileId) {
     if (!admin?.email) return stored
     return { username: admin.username, email: admin.email, id: admin.id, source: 'live' }
   } catch (error) {
-    console.warn(`Não foi possível confirmar o utilizador primário do perfil "${profile.name}": ${error.message}`)
+    console.warn(`Could not confirm the primary user of profile "${profile.name}": ${error.message}`)
     return stored
   }
 }
 
-// ─── Janelas de conteúdo (BaseWindow + faixa + conteúdo) ─────────────────────
+// --- Profile detail (issue #6) ---------------------------------------------
+// Everything the LocalWP-style detail pane shows. All reads are best
+// effort: a profile that never booted has no port, runtime version or log
+// yet, and the detail simply reports nulls.
+
+async function readSavedPort(profile) {
+  try {
+    const port = Number(await readFile(profilePortPath(userDataDir(), profile), 'utf8'))
+    return Number.isInteger(port) && port >= 1024 && port <= 65535 ? port : null
+  } catch {
+    return null
+  }
+}
+
+async function profileDetail(profile) {
+  const rootDir = profileRootDir(userDataDir(), profile)
+  const runtime = localRuntimes.get(profile.id)
+  const port = runtime?.port ?? await readSavedPort(profile)
+  const installed = await installedRuntimeInfo(rootDir)
+  let packageCount = null
+  try {
+    packageCount = packageCountFromLockText(await readFile(profileLockPath(userDataDir(), profile), 'utf8'))
+  } catch {}
+  const logPath = profileLogPath(userDataDir(), profile)
+  return {
+    port,
+    localUrl: port ? `http://127.0.0.1:${port}` : null,
+    origin: runtime?.origin ?? null,
+    runtimeVersion: installed?.version ?? null,
+    packageCount,
+    diskSizeBytes: await directorySize(rootDir, { exclude: new Set(['runtime']) }),
+    logPath: existsSync(logPath) ? logPath : null,
+  }
+}
+
+// --- Stop / restart (issue #5) ---------------------------------------------
+// Stops a running profile without deleting it: kills the runtime child,
+// closes its content window (if any) and clears the running state. The
+// data, port and credentials are kept, so the next start reuses them.
+
+function stopProfileById(id) {
+  const runtime = localRuntimes.get(id)
+  const rec = windows.get(targetKeyForProfile({ id }))
+  if (rec && !rec.win.isDestroyed()) {
+    windows.delete(targetKeyForProfile({ id }))
+    rec.win.destroy()
+  }
+  if (runtime?.child) runtime.child.kill()
+  localRuntimes.delete(id)
+  if (activeTarget === targetKeyForProfile({ id })) activeTarget = null
+  if (lastLocalTarget === targetKeyForProfile({ id })) lastLocalTarget = null
+  notifyDashboardProfiles()
+  return !!runtime || !!rec
+}
+
+// ─── Content windows (BaseWindow + title bar + content) ─────────────────────
 
 function titlebarShouldShow(rec) {
   if (!rec.win || rec.win.isDestroyed()) return false
@@ -266,9 +335,9 @@ function layoutContentWindow(rec) {
   } else {
     rec.content.setBounds({ x: 0, y: 0, width, height })
     if (changed) {
-      // Fade-out na faixa antes de colapsar os bounds; durante o fade a
-      // faixa cobre os 40px de cima do conteúdo — é o "some lá, aparece cá"
-      // com o hub, que faz fade-in ao mesmo tempo.
+      // Fade-out on the bar before collapsing its bounds; during the fade
+      // the bar covers the top 40px of the content — the "gone here,
+      // appears there" with the hub, which fades in at the same time.
       rec.titlebar.webContents.send('titlebar:hide')
       const done = new Promise((resolve) => { rec.titlebarHideResolve = resolve })
       Promise.race([done, delay(350)]).then(() => {
@@ -359,7 +428,7 @@ function createContentWindow(targetKey, bounds, mode, localOriginValue) {
   win.on('unmaximize', () => { layoutContentWindow(rec); pushTitlebarState(rec) })
   win.on('close', (event) => {
     if (quitting) return
-    // Fechar uma janela de conteúdo volta ao dashboard, não sai do app.
+    // Closing a content window goes back to the dashboard, it does not quit the app.
     event.preventDefault()
     hideContentWindow(rec)
   })
@@ -382,9 +451,9 @@ function updateMenu() {
     { role: 'editMenu' },
     { role: 'viewMenu' },
     { label: 'Window', submenu: [
-      { label: 'Abrir dashboard', accelerator: 'CmdOrCtrl+Shift+D', click: () => showDashboard() },
+      { label: 'Open dashboard', accelerator: 'CmdOrCtrl+Shift+D', click: () => showDashboard() },
       {
-        label: activeTarget === 'cloud' ? 'Mudar para Local' : 'Mudar para Cloud',
+        label: activeTarget === 'cloud' ? 'Switch to Local' : 'Switch to Cloud',
         accelerator: 'CmdOrCtrl+Shift+L',
         click: () => { void toggleTarget() },
       },
@@ -424,8 +493,8 @@ async function changeTarget(targetKey, url) {
   let softTimeoutShown = false
   lastRuntimeStatus = null
   if (splash) {
-    // A splash pode ainda estar carregando quando o primeiro progresso chega;
-    // reenvia o último status (e o botão de cancelar) quando ela terminar.
+    // The splash may still be loading when the first progress event
+    // arrives; resend the last status (and the cancel button) when done.
     splash.webContents.once('did-finish-load', () => {
       if (splash.isDestroyed()) return
       if (lastRuntimeStatus) splash.webContents.send('runtime-status', lastRuntimeStatus)
@@ -440,11 +509,11 @@ async function changeTarget(targetKey, url) {
     if (splash && !splash.isDestroyed()) splash.webContents.send('runtime-status', normalized)
   }
   const onSoftTimeout = () => {
-    // O prazo estourou, mas o filho continua vivo: não mata, continua o
-    // polling e deixa o usuário decidir se espera ou cancela.
+    // The deadline passed, but the child is still alive: do not kill it,
+    // keep polling and let the user decide whether to wait or cancel.
     if (quitting) return
     softTimeoutShown = true
-    reportProgress({ step: 5, total: 5, message: 'Ainda instalando… o primeiro uso pode levar alguns minutos.' })
+    reportProgress({ step: 5, total: 5, message: 'Still installing… the first use can take a few minutes.' })
     if (splash && !splash.isDestroyed()) {
       splash.webContents.send('runtime-show-cancel')
       return
@@ -452,9 +521,9 @@ async function changeTarget(targetKey, url) {
     void dialog.showMessageBox({
       type: 'info',
       title: 'ThinkIac',
-      message: 'Ainda instalando o ThinkIac local…',
-      detail: 'O primeiro uso pode levar alguns minutos. Você pode continuar aguardando ou cancelar.',
-      buttons: ['Continuar aguardando', 'Cancelar'],
+      message: 'Still installing the local ThinkIac…',
+      detail: 'The first use can take a few minutes. You can keep waiting or cancel.',
+      buttons: ['Keep waiting', 'Cancel'],
       cancelId: 0,
     }).then(({ response }) => { if (response === 1) bootController.abort() })
   }
@@ -464,11 +533,11 @@ async function changeTarget(targetKey, url) {
   try {
     if (profileId) {
       const profile = findProfile(profileId)
-      if (!profile) throw new Error('Perfil local não encontrado.')
+      if (!profile) throw new Error('Local profile not found.')
       if (!localRuntimes.get(profileId)) {
         destination?.win.destroy()
         destination = undefined
-        reportProgress({ step: 1, total: 5, message: 'Preparando ThinkIac local…' })
+        reportProgress({ step: 1, total: 5, message: 'Preparing the local ThinkIac…' })
         const booted = await localUrl(profile, { reportProgress, onSoftTimeout, cancelSignal: bootController.signal })
         url = booted.url
         bootLogPath = booted.logPath
@@ -517,7 +586,7 @@ async function changeTarget(targetKey, url) {
     }
     if (splash && !splash.isDestroyed()) splash.destroy()
     if (bootController.signal.aborted) {
-      // Cancelado pelo usuário na splash: volta em silêncio, sem erro.
+      // Cancelled by the user on the splash: go back silently, no error.
       if (!quitting) {
         if (!source) showDashboard()
         else source.win.focus()
@@ -526,19 +595,19 @@ async function changeTarget(targetKey, url) {
     }
     if (!quitting) {
       const logPath = profileId ? bootLogPath : undefined
-      const detail = error.message + (logPath ? `\n\nLogs do Runtime local: ${logPath}` : '')
+      const detail = error.message + (logPath ? `\n\nLocal runtime logs: ${logPath}` : '')
       if (!source) {
         let response
         const isCloud = targetKey === 'cloud'
         const buttons = isCloud
-          ? ['Tentar novamente', 'Abrir dashboard', 'Sair']
-          : (logPath ? ['Tentar novamente', 'Abrir logs', 'Abrir Cloud', 'Sair'] : ['Tentar novamente', 'Abrir Cloud', 'Sair'])
+          ? ['Try again', 'Open dashboard', 'Quit']
+          : (logPath ? ['Try again', 'Open logs', 'Open Cloud', 'Quit'] : ['Try again', 'Open Cloud', 'Quit'])
         const cloudIndex = isCloud ? -1 : (logPath ? 2 : 1)
         for (;;) {
           const chosen = await dialog.showMessageBox({
             type: 'error',
             title: 'ThinkIac',
-            message: isCloud ? 'O ThinkIac Cloud não carregou.' : 'O ThinkIac local não conseguiu iniciar.',
+            message: isCloud ? 'ThinkIac Cloud did not load.' : 'The local ThinkIac could not start.',
             detail,
             buttons,
             cancelId: buttons.length - 1,
@@ -562,9 +631,9 @@ async function changeTarget(targetKey, url) {
       const { response } = await dialog.showMessageBox({
         type: 'error',
         title: 'ThinkIac',
-        message: profileId ? 'O ThinkIac local não conseguiu iniciar.' : 'O ThinkIac Cloud não carregou.',
+        message: profileId ? 'The local ThinkIac could not start.' : 'ThinkIac Cloud did not load.',
         detail,
-        buttons: logPath ? ['Abrir logs', 'OK'] : ['OK'],
+        buttons: logPath ? ['Open logs', 'OK'] : ['OK'],
         cancelId: logPath ? 1 : 0,
       })
       if (logPath && response === 0) await shell.openPath(logPath)
@@ -577,8 +646,8 @@ async function changeTarget(targetKey, url) {
   }
 }
 
-// Origem local por alvo (o argumento --thinkiac-local-origin é fixo na
-// criação da janela; aqui só fica registado para o acceptsPage).
+// Local origin per target (the --thinkiac-local-origin argument is fixed
+// when the window is created; here it is only registered for acceptsPage).
 const localOrigins = new Map()
 function localOriginForTarget(targetKey, origin) {
   localOrigins.set(targetKey, origin)
@@ -647,8 +716,8 @@ function createDashboard() {
       event.preventDefault()
       dashboardWin.hide()
     } else {
-      // Fechar o dashboard sai do app (as janelas de conteúdo estão
-      // escondidas, não fechadas — window-all-closed não chegaria).
+      // Closing the dashboard quits the app (content windows are hidden,
+      // not closed — window-all-closed would never fire).
       app.quit()
     }
   })
@@ -659,7 +728,7 @@ function showDashboard({ create = false } = {}) {
   if (!dashboardWin || dashboardWin.isDestroyed()) createDashboard()
   if (create) {
     if (dashboardWin.webContents.isLoadingMainFrame?.()) {
-      // A página ainda está a carregar: o did-finish-load envia o pedido.
+      // The page is still loading: did-finish-load sends the request.
       pendingDashboardCreate = true
     } else {
       dashboardWin.webContents.send('dashboard:show-create')
@@ -670,10 +739,10 @@ function showDashboard({ create = false } = {}) {
   dashboardWin.focus()
 }
 
-function serializeProfiles() {
-  return {
-    cloud: { key: 'cloud', label: 'Cloud', url: 'https://thinkiac.cloud' },
-    profiles: profilesStore.profiles.map((profile) => ({
+async function serializeProfiles() {
+  const profiles = []
+  for (const profile of profilesStore.profiles) {
+    profiles.push({
       id: profile.id,
       slug: profile.slug,
       name: profile.name,
@@ -683,37 +752,141 @@ function serializeProfiles() {
       adminUsername: profile.adminUsername,
       adminEmail: profile.adminEmail,
       running: localRuntimes.has(profile.id),
-    })),
+      ...(await profileDetail(profile)),
+    })
+  }
+  return {
+    cloud: { key: 'cloud', label: 'Cloud', url: 'https://thinkiac.cloud' },
+    profiles,
     activeTarget,
   }
 }
 
 function notifyDashboardProfiles() {
   if (!dashboardWin || dashboardWin.isDestroyed()) return
-  try { dashboardWin.webContents.send('dashboard:profiles-changed', serializeProfiles()) } catch {}
+  serializeProfiles().then((data) => {
+    if (dashboardWin && !dashboardWin.isDestroyed()) {
+      try { dashboardWin.webContents.send('dashboard:profiles-changed', data) } catch {}
+    }
+  }).catch(() => {})
 }
 
 async function deleteProfileById(id) {
-  const runtime = localRuntimes.get(id)
-  if (runtime) {
-    runtime.child?.kill()
-    localRuntimes.delete(id)
-  }
-  const rec = windows.get(targetKeyForProfile({ id }))
-  if (rec) {
-    windows.delete(targetKeyForProfile({ id }))
-    if (!rec.win.isDestroyed()) rec.win.destroy()
-  }
+  stopProfileById(id)
   const profile = await removeProfileRecord(userDataDir(), id)
   if (profile) await removeProfileDir(userDataDir(), profile)
   profilesStore = await loadProfiles(userDataDir())
-  if (activeTarget === targetKeyForProfile({ id })) {
-    activeTarget = null
-    if (lastLocalTarget === targetKeyForProfile({ id })) lastLocalTarget = null
-  }
   updateMenu()
   notifyDashboardProfiles()
   return !!profile
+}
+
+// --- Clone / export / import (issue #8) -------------------------------------
+// Export format: a folder, not a .zip. The Desktop has no zip dependency
+// (only extract-zip, which cannot create archives), so an export is a
+// folder named "<slug>-export" with thinkiac-profile.json (metadata),
+// profile.json, profile.lock.json and data/. Import reads that folder
+// back. The format is documented in the README.
+
+async function cloneProfileById(id) {
+  const profile = findProfile(id)
+  if (!profile) throw new Error('Local profile not found.')
+  if (localRuntimes.has(id)) throw new Error('Stop the profile before cloning it.')
+  const record = await createCloneRecord({ userDataDir: userDataDir(), source: profile })
+  const sourceRoot = profileRootDir(userDataDir(), profile)
+  const destRoot = profileRootDir(userDataDir(), record)
+  if (existsSync(sourceRoot)) await copyProfileContents({ sourceRoot, destRoot })
+  profilesStore = await loadProfiles(userDataDir())
+  notifyDashboardProfiles()
+  return record
+}
+
+async function exportProfileById(id) {
+  const profile = findProfile(id)
+  if (!profile) throw new Error('Local profile not found.')
+  if (localRuntimes.has(id)) throw new Error('Stop the profile before exporting it.')
+  const { canceled, filePaths } = await dialog.showOpenDialog(dashboardWin, {
+    title: `Export profile "${profile.name}"`,
+    buttonLabel: 'Export here',
+    properties: ['openDirectory', 'createDirectory'],
+  })
+  if (canceled || !filePaths?.[0]) return { ok: false, canceled: true }
+  const exportDir = join(filePaths[0], `${profile.slug}-export`)
+  await rm(exportDir, { recursive: true, force: true })
+  await mkdir(exportDir, { recursive: true })
+  await writeFile(join(exportDir, 'thinkiac-profile.json'), JSON.stringify(buildExportMetadata(profile), null, 2))
+  const sourceRoot = profileRootDir(userDataDir(), profile)
+  if (existsSync(sourceRoot)) {
+    // copyProfileContents copies the manifest, lock and data; the
+    // metadata file above is not part of the profile root, so it stays.
+    await copyProfileContents({ sourceRoot, destRoot: exportDir })
+  }
+  return { ok: true, path: exportDir }
+}
+
+async function importProfileFromFolder() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(dashboardWin, {
+    title: 'Import a ThinkIac profile export',
+    buttonLabel: 'Import',
+    properties: ['openDirectory'],
+  })
+  if (canceled || !filePaths?.[0]) return { ok: false, canceled: true }
+  const folder = filePaths[0]
+  let metadata
+  try {
+    metadata = JSON.parse(await readFile(join(folder, 'thinkiac-profile.json'), 'utf8'))
+  } catch {
+    return { ok: false, error: 'This folder is not a ThinkIac profile export.' }
+  }
+  const checked = validateExportMetadata(metadata)
+  if (!checked.valid) return { ok: false, error: checked.reason }
+  const record = await createProfileFromExport({
+    userDataDir: userDataDir(),
+    name: metadata.name,
+    base: metadata.base,
+    adminUsername: metadata.adminUsername,
+    adminEmail: metadata.adminEmail,
+    adminPasswordEncrypted: metadata.adminPasswordEncrypted,
+  })
+  const destRoot = profileRootDir(userDataDir(), record)
+  await copyProfileContents({ sourceRoot: folder, destRoot })
+  // The copied folder contains the export metadata file; it is not part
+  // of a profile root and is removed.
+  await rm(join(destRoot, 'thinkiac-profile.json'), { force: true })
+  profilesStore = await loadProfiles(userDataDir())
+  notifyDashboardProfiles()
+  return { ok: true, profile: { id: record.id, name: record.name, slug: record.slug } }
+}
+
+// --- Runtime updates (issue #9) ---------------------------------------------
+
+async function checkRuntimeUpdate(id) {
+  const profile = findProfile(id)
+  if (!profile) throw new Error('Local profile not found.')
+  const installed = await installedRuntimeInfo(profileRootDir(userDataDir(), profile))
+  const latest = await latestRuntimeRelease(() => {})
+  const latestVersion = latest.runtime.version
+  return {
+    installed: installed?.version ?? null,
+    latest: latestVersion,
+    updateAvailable: !installed || installed.version !== latestVersion,
+  }
+}
+
+async function updateRuntime(id) {
+  const profile = findProfile(id)
+  if (!profile) throw new Error('Local profile not found.')
+  if (localRuntimes.has(id)) throw new Error('Stop the profile before updating its runtime.')
+  const rootDir = profileRootDir(userDataDir(), profile)
+  // Remove the installed runtime so the next ensureRuntime installs the
+  // bundled (or latest available) runtime. The profile data is untouched.
+  await rm(join(rootDir, 'runtime'), { recursive: true, force: true })
+  const installed = await ensureRuntime({
+    rootDir,
+    bundledDir: app.isPackaged ? join(process.resourcesPath, 'runtime-bundle') : undefined,
+    onProgress: () => {},
+  })
+  return { ok: true, version: installed.runtime.version }
 }
 
 function acceptsPage(event) {
@@ -733,14 +906,14 @@ function showTargetMenu(rec) {
       click: () => { void openTarget('cloud') },
     },
     ...profilesStore.profiles.map((profile) => ({
-      label: `${profile.name} (perfil local)`,
+      label: `${profile.name} (local profile)`,
       type: 'radio',
       checked: activeTarget === targetKeyForProfile(profile),
       click: () => { void openTarget(targetKeyForProfile(profile)) },
     })),
     { type: 'separator' },
-    { label: 'Abrir dashboard', click: () => showDashboard() },
-    { label: 'Criar novo perfil…', click: () => showDashboard({ create: true }) },
+    { label: 'Open dashboard', click: () => showDashboard() },
+    { label: 'Create a new profile…', click: () => showDashboard({ create: true }) },
   ]
   Menu.buildFromTemplate(template).popup({ window: rec.win })
 }
@@ -767,7 +940,7 @@ function registerWindowControls() {
     win.setAlwaysOnTop(pinned)
     return pinned
   })
-  // Faixa de título (WebContentsView): o remetente é o webContents da faixa.
+  // Title bar (WebContentsView): the sender is the bar's webContents.
   ipcMain.handle('titlebar:get-state', (event) => {
     const rec = recordForTitlebarContents(event.sender)
     return rec ? titlebarStateFor(rec) : null
@@ -814,7 +987,7 @@ function registerWindowControls() {
     }
     return true
   })
-  // Cancelar vem da splash (janela modal do próprio app) durante o boot local.
+  // Cancel comes from the splash (a modal window of the app itself) during local boot.
   ipcMain.handle('runtime-cancel', () => {
     cancelLocalBoot?.()
     return true
@@ -823,10 +996,28 @@ function registerWindowControls() {
 
 function registerDashboardControls() {
   const isDashboard = (event) => dashboardWin && !dashboardWin.isDestroyed() && event.sender === dashboardWin.webContents
-  ipcMain.handle('dashboard:list-profiles', (event) => isDashboard(event) && serializeProfiles())
+  ipcMain.handle('dashboard:list-profiles', async (event) => isDashboard(event) && serializeProfiles())
   ipcMain.handle('dashboard:create-profile', async (event, data) => {
-    if (!isDashboard(event)) return { ok: false, error: 'Origem não autorizada.' }
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     try {
+      if (data?.quick) {
+        const created = await createQuickProfile({
+          userDataDir: userDataDir(),
+          safeStorage,
+          name: data?.name,
+          base: data?.base || 'default',
+        })
+        profilesStore = await loadProfiles(userDataDir())
+        notifyDashboardProfiles()
+        return {
+          ok: true,
+          quick: true,
+          profile: { id: created.profile.id, name: created.profile.name, slug: created.profile.slug },
+          adminUsername: created.username,
+          adminEmail: created.email,
+          password: created.password,
+        }
+      }
       const profile = await createProfile({
         userDataDir: userDataDir(),
         safeStorage,
@@ -851,8 +1042,19 @@ function registerDashboardControls() {
     void openTarget(targetKeyForProfile({ id }))
     return true
   })
+  ipcMain.handle('dashboard:stop-profile', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    stopProfileById(id)
+    return { ok: true }
+  })
+  ipcMain.handle('dashboard:restart-profile', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    stopProfileById(id)
+    void openTarget(targetKeyForProfile({ id }))
+    return { ok: true }
+  })
   ipcMain.handle('dashboard:delete-profile', async (event, id) => {
-    if (!isDashboard(event)) return { ok: false, error: 'Origem não autorizada.' }
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     try {
       const deleted = await deleteProfileById(id)
       return { ok: deleted }
@@ -860,29 +1062,121 @@ function registerDashboardControls() {
       return { ok: false, error: error.message }
     }
   })
+  ipcMain.handle('dashboard:clone-profile', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      const record = await cloneProfileById(id)
+      return { ok: true, profile: { id: record.id, name: record.name, slug: record.slug } }
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:export-profile', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await exportProfileById(id)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:import-profile', async (event) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await importProfileFromFolder()
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:open-log', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    const profile = findProfile(id)
+    if (!profile) return { ok: false, error: 'Local profile not found.' }
+    const logPath = profileLogPath(userDataDir(), profile)
+    if (!existsSync(logPath)) return { ok: false, error: 'This profile has no log yet — start it once first.' }
+    await shell.openPath(logPath)
+    return { ok: true }
+  })
+  ipcMain.handle('dashboard:open-profile-folder', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    const profile = findProfile(id)
+    if (!profile) return { ok: false, error: 'Local profile not found.' }
+    await shell.openPath(profileRootDir(userDataDir(), profile))
+    return { ok: true }
+  })
+  ipcMain.handle('dashboard:open-in-browser', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    const runtime = localRuntimes.get(id)
+    if (!runtime?.origin) return { ok: false, error: 'The profile is stopped — start it first.' }
+    await shell.openExternal(runtime.origin)
+    return { ok: true }
+  })
   ipcMain.handle('dashboard:get-primary-user', async (event, id) => {
     if (!isDashboard(event)) return null
     return getPrimaryUser(id)
   })
+  ipcMain.handle('dashboard:list-blueprints', async (event) => {
+    if (!isDashboard(event)) return []
+    return listBlueprints(userDataDir())
+  })
+  ipcMain.handle('dashboard:save-blueprint', async (event, id, name) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      const profile = findProfile(id)
+      if (!profile) return { ok: false, error: 'Local profile not found.' }
+      const blueprint = await saveBlueprint({
+        userDataDir: userDataDir(),
+        name: name || `${profile.name} blueprint`,
+        base: profile.base,
+        sourceProfileId: id,
+      })
+      profilesStore = await loadProfiles(userDataDir())
+      return { ok: true, blueprint: { id: blueprint.id, name: blueprint.name, base: blueprint.base } }
+    } catch (error) {
+      return { ok: false, error: error.message, field: error.field }
+    }
+  })
+  ipcMain.handle('dashboard:delete-blueprint', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    const deleted = await deleteBlueprint(userDataDir(), id)
+    profilesStore = await loadProfiles(userDataDir())
+    return { ok: !!deleted }
+  })
+  ipcMain.handle('dashboard:check-runtime-update', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return { ok: true, ...(await checkRuntimeUpdate(id)) }
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:update-runtime', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await updateRuntime(id)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
   ipcMain.handle('dashboard:reset-password', async (event, id, newPassword) => {
-    if (!isDashboard(event)) return { ok: false, error: 'Origem não autorizada.' }
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     const checked = validatePassword(newPassword)
     if (!checked.valid) return { ok: false, error: checked.reason }
     const profile = findProfile(id)
-    if (!profile) return { ok: false, error: 'Perfil local não encontrado.' }
-    // LIMITAÇÃO VERIFICADA (ThinkIac/auth, main 12ba2a2e): não há rota HTTP
-    // de troca de senha — POST /auth/update-user só aceita nome, e-mail,
-    // username e role — nem comando CLI no Runtime (bin/think.js só tem
-    // engineer:*, start, profile:install e profile:update). O
-    // manageUserCommand(db, 'update', { AUTH_USER_ID, AUTH_USER_PASSWORD })
-    // existe e é testado no pacote auth (revoga as sessões na troca de
-    // senha), mas não tem nenhuma via de invocação externa hoje. O botão
-    // fica com o contrato pronto (validação + IPC); falta expor o comando
-    // no ThinkIac/auth para o Desktop o chamar.
+    if (!profile) return { ok: false, error: 'Local profile not found.' }
+    // KNOWN LIMITATION (ThinkIac/auth, main 12ba2a2e): there is no HTTP
+    // password-change route — POST /auth/update-user only accepts name,
+    // email, username and role — and no CLI command in the runtime
+    // (bin/think.js only has engineer:*, start, profile:install and
+    // profile:update). manageUserCommand(db, 'update',
+    // { AUTH_USER_ID, AUTH_USER_PASSWORD }) exists and is tested in the
+    // auth package (it revokes sessions on password change), but it has no
+    // external invocation path today. The button keeps its contract ready
+    // (validation + IPC); exposing the command in ThinkIac/auth is the
+    // remaining step before the Desktop can call it.
     return {
       ok: false,
-      error: 'O runtime atual não expõe troca de senha: não há rota HTTP nem comando CLI para isso.',
-      followUp: 'Follow-up: expor manageUserCommand via rota admin ou comando "think user:update" no ThinkIac/auth; depois o Desktop chama-o com o runtime do perfil a correr.',
+      error: 'The current runtime does not expose password change: there is no HTTP route or CLI command for it.',
+      followUp: 'Follow-up: expose manageUserCommand via an admin route or a "think user:update" command in ThinkIac/auth; then the Desktop can call it with the profile runtime running.',
     }
   })
 }
@@ -913,8 +1207,8 @@ if (app.requestSingleInstanceLock()) {
   })
   app.on('open-url', (event, url) => { event.preventDefault(); receiveLink(url) })
   app.on('window-all-closed', () => {
-    // As janelas de conteúdo ficam escondidas (não fechadas) quando se
-    // volta ao dashboard; o fecho do dashboard já chama app.quit().
+    // Content windows stay hidden (not closed) when going back to the
+    // dashboard; closing the dashboard already calls app.quit().
     if (process.platform !== 'darwin') app.quit()
   })
   app.on('before-quit', () => {
@@ -927,7 +1221,7 @@ if (app.requestSingleInstanceLock()) {
       profilesStore = await loadProfiles(userDataDir())
     } catch (error) {
       console.warn(error.message)
-      profilesStore = { version: 1, profiles: [] }
+      profilesStore = { version: 1, profiles: [], blueprints: [] }
     }
     cloud = createCloudIntegration({ focusCloud: (url) => { void focusCloud(url).catch(console.error) } })
     cloud.registrarProtocolo()

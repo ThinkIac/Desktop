@@ -11,10 +11,11 @@ import extract from 'extract-zip'
 export const RELEASES_URL = 'https://api.github.com/repos/ThinkIac/ThinkIac/releases'
 const REPOSITORY_URL = 'https://github.com/ThinkIac/ThinkIac'
 
-// O primeiro boot do Runtime local é frio: extração, instalação de pacotes e
-// bootstrap do Lógos, que numa máquina Windows real levam de 3 a 10 min sob o
-// Defender. Um boot quente (Runtime já instalado e já inicializado antes)
-// fica pronto em segundos. Quando não dá para saber, usa o prazo intermediário.
+// The first boot of the local runtime is cold: extraction, package
+// installation and Lógos bootstrap, which on a real Windows machine take
+// 3 to 10 minutes under Defender. A warm boot (runtime already installed
+// and already booted successfully before) is ready in seconds. When it
+// cannot be known, the intermediate timeout is used.
 export const COLD_BOOT_TIMEOUT_MS = 600_000
 export const WARM_BOOT_TIMEOUT_MS = 120_000
 export const UNKNOWN_BOOT_TIMEOUT_MS = 300_000
@@ -25,12 +26,12 @@ export function resolveReadyTimeout({ coldBoot } = {}) {
   return UNKNOWN_BOOT_TIMEOUT_MS
 }
 
-// Progresso do boot em fases que o Desktop conhece — a splash mostra
-// "Instalando Runtime local (n/5)". Total fixo (5); as fases que não se
-// aplicam a uma corrida (ex.: download quando o Runtime já está instalado)
-// simplesmente não são emitidas. O contador 1/20 por pacote NÃO existe
-// aqui: a instalação dos pacotes acontece dentro do Runtime e o Desktop
-// não a vê — isso exigiria marcadores de log no Runtime.
+// Boot progress in phases the Desktop knows about — the splash shows
+// "Installing local runtime (n/5)". Fixed total (5); phases that do not
+// apply to a run (e.g. download when the runtime is already installed)
+// are simply not emitted. The 1/20 per-package counter does NOT exist
+// here: package installation happens inside the runtime and the Desktop
+// cannot see it — that would require log markers in the runtime.
 export const BOOT_TOTAL_PHASES = 5
 
 function progress(step, message) {
@@ -47,30 +48,30 @@ function assetByName(release, name) {
 
 export function validateManifest(manifest) {
   const runtime = manifest?.runtime
-  assert(manifest?.schemaVersion === 2, 'Manifesto do Runtime incompatível.')
-  assert(typeof runtime?.version === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runtime.version), 'Versão do Runtime inválida.')
-  assert(typeof runtime?.entrypoint === 'string' && runtime.entrypoint === 'index.js', 'Entrypoint do Runtime não suportado.')
-  assert(typeof runtime?.readinessPath === 'string' && /^\/(?!\/)[A-Za-z0-9/_-]+$/.test(runtime.readinessPath), 'Readiness do Runtime inválida.')
+  assert(manifest?.schemaVersion === 2, 'Incompatible runtime manifest.')
+  assert(typeof runtime?.version === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(runtime.version), 'Invalid runtime version.')
+  assert(typeof runtime?.entrypoint === 'string' && runtime.entrypoint === 'index.js', 'Unsupported runtime entrypoint.')
+  assert(typeof runtime?.readinessPath === 'string' && /^\/(?!\/)[A-Za-z0-9/_-]+$/.test(runtime.readinessPath), 'Invalid runtime readiness path.')
   const platform = runtime.platforms?.['win32-x64']
-  assert(platform && typeof platform === 'object', 'A release não possui Runtime para Windows x64.')
-  assert(typeof platform.asset === 'string' && basename(platform.asset) === platform.asset && !platform.asset.includes('\\') && platform.asset.endsWith('.zip'), 'Asset do Runtime inválido.')
-  assert(typeof platform.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(platform.sha256), 'SHA-256 do Runtime inválido.')
-  assert(platform.nodeEntrypoint === 'node/node.exe', 'Node do Runtime inválido.')
+  assert(platform && typeof platform === 'object', 'This release has no runtime for Windows x64.')
+  assert(typeof platform.asset === 'string' && basename(platform.asset) === platform.asset && !platform.asset.includes('\\') && platform.asset.endsWith('.zip'), 'Invalid runtime asset.')
+  assert(typeof platform.sha256 === 'string' && /^[a-f0-9]{64}$/i.test(platform.sha256), 'Invalid runtime SHA-256.')
+  assert(platform.nodeEntrypoint === 'node/node.exe', 'Invalid runtime Node entrypoint.')
   return { ...runtime, platform }
 }
 
 export async function fetchJson(url) {
   const response = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'ThinkIac-Desktop' } })
-  if (!response.ok) throw new Error(`Download falhou (${response.status}): ${url}`)
+  if (!response.ok) throw new Error(`Download failed (${response.status}): ${url}`)
   return response.json()
 }
 
 export async function latestRuntimeRelease(onProgress) {
-  onProgress(progress(1, 'Consultando a release mais atual do ThinkIac…'))
+  onProgress(progress(1, 'Checking the latest ThinkIac release…'))
   let issue
   for (let page = 1; ; page++) {
     const releases = await fetchJson(`${RELEASES_URL}?per_page=30&page=${page}`)
-    assert(Array.isArray(releases), 'Resposta de releases inválida.')
+    assert(Array.isArray(releases), 'Invalid releases response.')
     for (const release of releases) {
       const manifestAsset = assetByName(release, 'runtime-manifest.json')
       if (!manifestAsset?.browser_download_url || release.draft) continue
@@ -79,19 +80,19 @@ export async function latestRuntimeRelease(onProgress) {
         const runtime = validateManifest(manifest)
         const archiveAsset = assetByName(release, runtime.platform.asset)
         if (archiveAsset?.browser_download_url) return { release, manifest, runtime, archiveUrl: archiveAsset.browser_download_url }
-        issue ??= `${release.tag_name || "sem tag"}: A release não contém ${runtime.platform.asset}.`
+        issue ??= `${release.tag_name || 'untagged'}: The release does not contain ${runtime.platform.asset}.`
       } catch (error) {
-        issue ??= `${release.tag_name || "sem tag"}: ${error.message}`
+        issue ??= `${release.tag_name || 'untagged'}: ${error.message}`
       }
     }
     if (releases.length < 30) break
   }
-  throw new Error(`Nenhuma release compatível com o Runtime Windows x64 foi encontrada.${issue ? ` ${issue}` : ''}`)
+  throw new Error(`No compatible Windows x64 runtime release was found.${issue ? ` ${issue}` : ''}`)
 }
 
 export async function download(url, destination) {
   const response = await fetch(url, { signal: AbortSignal.timeout(300_000), headers: { 'User-Agent': 'ThinkIac-Desktop' }, redirect: 'follow' })
-  if (!response.ok || !response.body) throw new Error(`Não foi possível baixar o Runtime (${response.status}).`)
+  if (!response.ok || !response.body) throw new Error(`Could not download the runtime (${response.status}).`)
   await pipeline(Readable.fromWeb(response.body), createWriteStream(destination, { flags: 'wx' }))
 }
 
@@ -121,10 +122,57 @@ async function installedRuntime(directory, runtime) {
   } catch {}
 }
 
+// Installed runtime info for one profile rootDir, for the dashboard
+// detail and the update check (issue #6 / #9). Returns null when the
+// profile has never booted a runtime. The newest installed version wins.
+export async function installedRuntimeInfo(rootDir) {
+  const runtimeRoot = join(rootDir, 'runtime')
+  let entries
+  try {
+    entries = await readdir(runtimeRoot, { withFileTypes: true })
+  } catch {
+    return null
+  }
+  let best = null
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    try {
+      const marker = JSON.parse(await readFile(join(runtimeRoot, entry.name, '.thinkiac-runtime.json'), 'utf8'))
+      if (typeof marker?.version === 'string' && marker.version) {
+        if (!best || marker.version > best.version) {
+          best = { version: marker.version, directory: join(runtimeRoot, entry.name), sha256: marker.sha256 ?? null }
+        }
+      }
+    } catch {}
+  }
+  return best
+}
+
+// Total size in bytes of a directory, skipping the excluded top-level
+// names (used for the profile data size, without the runtime bundle).
+export async function directorySize(dir, { exclude = new Set() } = {}) {
+  let total = 0
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  for (const entry of entries) {
+    if (exclude.has(entry.name)) continue
+    const path = join(dir, entry.name)
+    try {
+      if (entry.isDirectory()) total += await directorySize(path, { exclude: new Set() })
+      else if (entry.isFile()) total += (await stat(path)).size
+    } catch {}
+  }
+  return total
+}
+
 export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {} }) {
   const runtimeRoot = join(rootDir, 'runtime')
   await mkdir(runtimeRoot, { recursive: true })
-  onProgress(progress(1, 'Verificando Runtime local…'))
+  onProgress(progress(1, 'Checking the local runtime…'))
   const manifestPath = bundledDir && join(bundledDir, 'runtime-manifest.json')
   const bundledManifest = manifestPath && existsSync(manifestPath)
     ? JSON.parse(await readFile(manifestPath, 'utf8')) : null
@@ -153,15 +201,15 @@ export async function ensureRuntime({ rootDir, bundledDir, onProgress = () => {}
   const archive = bundledManifest ? join(bundledDir, runtime.platform.asset) : join(staging, 'runtime.zip')
   try {
     if (!bundledManifest) {
-      onProgress(progress(2, 'Baixando Runtime verificado…'))
+      onProgress(progress(2, 'Downloading the verified runtime…'))
       await download(archiveUrl, archive)
     }
-    onProgress(progress(3, 'Verificando integridade do Runtime…'))
-    assert((await sha256(archive)).toLowerCase() === runtime.platform.sha256.toLowerCase(), 'A verificação SHA-256 do Runtime falhou.')
-    onProgress(progress(4, 'Extraindo Runtime local…'))
+    onProgress(progress(3, 'Verifying the runtime integrity…'))
+    assert((await sha256(archive)).toLowerCase() === runtime.platform.sha256.toLowerCase(), 'The runtime SHA-256 check failed.')
+    onProgress(progress(4, 'Extracting the local runtime…'))
     await extract(archive, { dir: staging })
     const extracted = join(staging, 'thinkiac-runtime')
-    assert(isInside(staging, extracted) && hasRuntimeFiles(extracted, runtime), 'O ZIP do Runtime está incompleto.')
+    assert(isInside(staging, extracted) && hasRuntimeFiles(extracted, runtime), 'The runtime ZIP is incomplete.')
     await writeMarker(extracted, manifest, runtime)
     await rename(extracted, target)
     return { runtime, directory: target, freshInstall: true }
@@ -178,8 +226,8 @@ async function writeMarker(directory, manifest, runtime) {
 
 const RUNTIME_LOG_MAX_BYTES = 5 * 1024 * 1024
 
-// Log rotativo do Runtime local em userData: quando runtime.log passa do
-// limite, vira runtime.log.1 (só uma geração antiga é guardada).
+// Rotating local runtime log in userData: when runtime.log passes the
+// limit it becomes runtime.log.1 (only one old generation is kept).
 export async function openRuntimeLog(logDir, { maxBytes = RUNTIME_LOG_MAX_BYTES } = {}) {
   await mkdir(logDir, { recursive: true })
   const path = join(logDir, 'runtime.log')
@@ -193,11 +241,11 @@ export async function openRuntimeLog(logDir, { maxBytes = RUNTIME_LOG_MAX_BYTES 
     if (error.code !== 'ENOENT') throw error
   }
   const stream = createWriteStream(path, { flags: 'a' })
-  stream.write(`--- ThinkIac Desktop — log do Runtime local (${new Date().toISOString()}) ---\n`)
+  stream.write(`--- ThinkIac Desktop — local runtime log (${new Date().toISOString()}) ---\n`)
   return { path, stream }
 }
 
-// Ambiente do processo do Runtime, separado para ser testável sem spawn.
+// Runtime process environment, separated so it is testable without spawn.
 export function buildRuntimeEnv({ port, mcpPort, dataDir, profileFile, initialAdmin }) {
   return {
     ...process.env,
@@ -209,11 +257,11 @@ export function buildRuntimeEnv({ port, mcpPort, dataDir, profileFile, initialAd
     THINKIAC_DESKTOP: '1',
     THINKIAC_DATA_DIR: dataDir,
     LOGOS_DATA_DIR: dataDir,
-    // O perfil é um caminho de ficheiro (o launcher resolve o lock pelo
-    // caminho do manifesto: profile.json -> profile.lock.json).
+    // The profile is a file path (the launcher resolves the lock by
+    // manifest path: profile.json -> profile.lock.json).
     ...(profileFile ? { THINKIAC_PROFILE: profileFile } : {}),
-    // O admin inicial só nasce no primeiro boot do perfil: o
-    // provisionInitialAdmin do auth só cria se ainda não houver admin.
+    // The initial admin is only born on the profile's first boot: the
+    // provisionInitialAdmin in auth only creates one when no admin exists.
     ...(initialAdmin ? {
       INITIAL_AUTH_USER: initialAdmin.username,
       INITIAL_AUTH_EMAIL: initialAdmin.email,
@@ -236,17 +284,17 @@ export function startRuntime({ directory, runtime, port, mcpPort, dataDir, logSt
   return child
 }
 
-// Aguarda o readiness do Runtime local. O prazo (timeoutMs) é um prazo
-// flexível: quando estoura, onSoftTimeout é chamado uma vez e o polling
-// CONTINUA com o filho vivo — nada é morto aqui. A espera só termina quando
-// o runtime fica pronto, o filho encerra/erro, ou cancelSignal é abortado
-// (só então o chamador deve matar o filho).
+// Waits for the local runtime readiness. The timeout (timeoutMs) is a soft
+// deadline: when it expires, onSoftTimeout is called once and polling
+// CONTINUES with the child alive — nothing is killed here. Waiting only
+// ends when the runtime is ready, the child exits/errors, or cancelSignal
+// is aborted (only then should the caller kill the child).
 export async function waitForReady({ port, readinessPath, child, timeoutMs = UNKNOWN_BOOT_TIMEOUT_MS, onSoftTimeout, cancelSignal, onProgress = () => {} }) {
   const url = `http://127.0.0.1:${port}${readinessPath}`
   const controller = new AbortController()
   const onError = (error) => controller.abort(error)
-  const onExit = (code, signal) => controller.abort(new Error(`O Runtime local encerrou durante a inicialização (${signal ?? code}).`))
-  const onCancel = () => controller.abort(cancelSignal?.reason ?? new Error('A inicialização do Runtime local foi cancelada.'))
+  const onExit = (code, signal) => controller.abort(new Error(`The local runtime exited during startup (${signal ?? code}).`))
+  const onCancel = () => controller.abort(cancelSignal?.reason ?? new Error('The local runtime startup was cancelled.'))
   child?.once('error', onError)
   child?.once('exit', onExit)
   cancelSignal?.addEventListener('abort', onCancel, { once: true })
@@ -254,7 +302,7 @@ export async function waitForReady({ port, readinessPath, child, timeoutMs = UNK
   const { signal } = controller
   try {
     if (child && (child.exitCode !== null || child.signalCode !== null)) onExit(child.exitCode, child.signalCode)
-    onProgress(progress(5, 'Aguardando o Runtime local responder…'))
+    onProgress(progress(5, 'Waiting for the local runtime to respond…'))
     for (;;) {
       signal.throwIfAborted()
       try {

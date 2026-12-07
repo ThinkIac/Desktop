@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="light">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'self'">
@@ -11,9 +11,9 @@
       font-weight: 500;
       font-display: swap;
     }
-    /* Estilo refinado ao LocalWP: barra lateral escura com a lista de
-       perfis, conteúdo claro com o detalhe do selecionado, e um único
-       acento verde para a ação principal e para o estado "a correr". */
+    /* LocalWP-style: dark sidebar with the profile list, light content
+       with the selected item's detail, and a single green accent for the
+       main action and the "running" state. */
     :root {
       --side-bg: #202020;
       --side-bg-hover: rgba(255, 255, 255, .05);
@@ -45,7 +45,7 @@
       background: var(--content-bg);
       font: 400 14px/1.5 var(--tk-font);
     }
-    /* ─── Barra lateral ─── */
+    /* ─── Sidebar ─── */
     .sidebar {
       flex: none;
       width: 264px;
@@ -125,8 +125,11 @@
       margin-top: auto;
       padding: 14px 18px 18px;
       border-top: 1px solid var(--side-border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
-    .side-foot p { margin: 0 0 10px; font-size: 12px; line-height: 1.5; color: var(--side-muted); }
+    .side-foot p { margin: 0 0 2px; font-size: 12px; line-height: 1.5; color: var(--side-muted); }
     .side-create {
       width: 100%;
       padding: 9px 12px;
@@ -138,7 +141,8 @@
       cursor: pointer;
     }
     .side-create:hover { background: rgba(255, 255, 255, .13); }
-    /* ─── Conteúdo ─── */
+    .side-create.secondary { background: transparent; }
+    /* ─── Content ─── */
     .content {
       flex: 1;
       min-width: 0;
@@ -182,7 +186,7 @@
     .status.running .dot { background: var(--ok); }
     .status.fixed { color: #2b6cb0; border-color: rgba(43, 108, 176, .35); }
     .status.fixed .dot { background: #2b6cb0; border-radius: 2px; }
-    .actions { display: flex; gap: 8px; margin: 22px 0 26px; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 26px; }
     button {
       font: 500 13px/1 var(--tk-font);
       color: var(--text);
@@ -207,6 +211,7 @@
       border: 1px solid var(--border);
       border-radius: 12px;
       overflow: hidden;
+      margin-bottom: 18px;
     }
     .info-row {
       display: flex;
@@ -218,8 +223,16 @@
     .info-row .label { flex: none; width: 150px; color: var(--muted); font-size: 13px; }
     .info-row .value { min-width: 0; font-size: 14px; }
     .info-row .value code { font-size: 13px; }
+    .section-title {
+      margin: 0 0 10px;
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: .09em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
     .empty { color: var(--muted); font-size: 14px; padding: 24px 0; }
-    /* ─── Formulários ─── */
+    /* ─── Forms ─── */
     .panel {
       max-width: 640px;
       background: var(--card-bg);
@@ -248,6 +261,9 @@
     .field .error { display: none; color: var(--danger); font-size: 12px; margin-top: 4px; }
     .field.invalid .error { display: block; }
     .field.invalid input { border-color: var(--danger); }
+    .field.check { display: flex; align-items: center; gap: 8px; }
+    .field.check input { width: auto; }
+    .field.check label { margin-bottom: 0; font-weight: 400; }
     .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
     .form-error { display: none; color: var(--danger); font-size: 13px; margin: 0 0 14px; }
     .form-error.show { display: block; }
@@ -263,6 +279,16 @@
     .result { font-size: 13px; margin: 12px 0 0; }
     .result.error { color: var(--danger); }
     .result.ok { color: var(--ok); }
+    .quick-result {
+      max-width: 640px;
+      margin-top: 16px;
+      background: var(--card-bg);
+      border: 1px solid rgba(47, 158, 68, .4);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .quick-result h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
+    .quick-result p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
   </style>
 </head>
 <body>
@@ -270,11 +296,12 @@
     <div class="brand"><span class="sigma">Σ</span> ThinkIac <small>Desktop</small></div>
     <div class="side-label">Cloud</div>
     <div class="side-list" id="cloud-list"></div>
-    <div class="side-label">Perfis locais</div>
+    <div class="side-label">Local profiles</div>
     <div class="side-list" id="profile-list"></div>
     <div class="side-foot">
-      <p>Os perfis locais correm só nesta máquina: cada um tem os seus dados, a sua porta e o seu administrador.</p>
-      <button type="button" class="side-create" id="show-create">+ Criar novo perfil</button>
+      <p>Local profiles only run on this machine: each has its own data, port and admin.</p>
+      <button type="button" class="side-create" id="show-create">+ Create new profile</button>
+      <button type="button" class="side-create secondary" id="import-profile">Import profile…</button>
     </div>
   </aside>
 
@@ -282,40 +309,63 @@
     <div class="detail" id="detail"></div>
 
     <div class="panel" id="create-panel" hidden>
-      <h2>Criar novo perfil</h2>
-      <p class="panel-sub">O perfil é instalado no primeiro arranque — o download é o primeiro boot dele, que pode levar alguns minutos.</p>
+      <h2>Create new profile</h2>
+      <p class="panel-sub">The profile is installed on first start — the download is its first boot, which can take a few minutes.</p>
       <p class="form-error" id="create-error"></p>
       <div class="field" id="field-name">
-        <label for="profile-name">Nome do perfil</label>
-        <input id="profile-name" type="text" autocomplete="off" placeholder="Ex.: Trabalho">
+        <label for="profile-name">Profile name</label>
+        <input id="profile-name" type="text" autocomplete="off" placeholder="E.g. Work">
         <p class="error"></p>
       </div>
       <div class="field">
         <label for="profile-base">Base</label>
         <select id="profile-base">
-          <option value="default">default — o perfil completo do ThinkIac</option>
+          <option value="default">default — the full ThinkIac profile</option>
         </select>
+        <p class="hint">Blueprints you save appear here as bases.</p>
       </div>
-      <div class="field" id="field-username">
-        <label for="admin-username">Administrador — utilizador</label>
-        <input id="admin-username" type="text" autocomplete="off" placeholder="Ex.: joao">
-        <p class="hint">3–63 caracteres, minúsculas, letras/números/hífen. “admin” é reservado.</p>
-        <p class="error"></p>
+      <div class="field check">
+        <input id="profile-manual-admin" type="checkbox">
+        <label for="profile-manual-admin">Set the admin manually</label>
       </div>
-      <div class="field" id="field-email">
-        <label for="admin-email">Administrador — e-mail</label>
-        <input id="admin-email" type="email" autocomplete="off" placeholder="Ex.: joao@exemplo.com">
-        <p class="error"></p>
-      </div>
-      <div class="field" id="field-password">
-        <label for="admin-password">Administrador — senha</label>
-        <input id="admin-password" type="password" autocomplete="new-password" placeholder="Pelo menos 12 caracteres">
-        <p class="hint">Guardada com a criptografia do sistema (safeStorage) — nunca em texto simples.</p>
-        <p class="error"></p>
+      <p class="hint" id="quick-hint">Quick create: the admin is generated for you — username from the profile name, email &lt;name&gt;@local.thinkiac and a strong password shown once below.</p>
+      <div id="admin-fields" hidden>
+        <div class="field" id="field-username">
+          <label for="admin-username">Admin — username</label>
+          <input id="admin-username" type="text" autocomplete="off" placeholder="E.g. joao">
+          <p class="hint">3–63 characters, lowercase letters/numbers/hyphens. “admin” is reserved.</p>
+          <p class="error"></p>
+        </div>
+        <div class="field" id="field-email">
+          <label for="admin-email">Admin — email</label>
+          <input id="admin-email" type="email" autocomplete="off" placeholder="E.g. joao@example.com">
+          <p class="error"></p>
+        </div>
+        <div class="field" id="field-password">
+          <label for="admin-password">Admin — password</label>
+          <input id="admin-password" type="password" autocomplete="new-password" placeholder="At least 12 characters">
+          <p class="hint">Stored with system encryption (safeStorage) — never in plain text.</p>
+          <p class="error"></p>
+        </div>
       </div>
       <div class="actions" style="margin-bottom:0;">
-        <button type="button" class="primary" id="create-submit">Criar perfil</button>
-        <button type="button" id="create-cancel">Cancelar</button>
+        <button type="button" class="primary" id="create-submit">Create profile</button>
+        <button type="button" id="create-cancel">Cancel</button>
+      </div>
+    </div>
+
+    <div class="quick-result" id="quick-result" hidden>
+      <h3>Profile created — save these credentials</h3>
+      <p>They are shown only once. The password is stored with system encryption; copy it now if you need it.</p>
+      <div class="info" style="margin-bottom:12px;">
+        <div class="info-row"><span class="label">Username</span><span class="value"><code id="quick-username"></code></span></div>
+        <div class="info-row"><span class="label">Email</span><span class="value"><code id="quick-email"></code></span></div>
+        <div class="info-row"><span class="label">Password</span><span class="value"><code id="quick-password"></code></span></div>
+      </div>
+      <div class="actions" style="margin:0;">
+        <button type="button" class="primary" id="quick-copy">Copy password</button>
+        <button type="button" id="quick-open">Start profile now</button>
+        <button type="button" id="quick-dismiss">Close</button>
       </div>
     </div>
   </main>
