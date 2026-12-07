@@ -1,13 +1,13 @@
 {
   "name": "thinkiac-desktop",
   "version": "1.0.0",
-  "description": "ThinkIac Cloud e runtime local no mesmo aplicativo",
+  "description": "ThinkIac Cloud and the local runtime in the same app",
   "type": "module",
   "main": "electron/main.mjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "check": "node --check electron/main.mjs && node --check electron/runtime-manager.mjs && node --check electron/cloud.mjs && node --check electron/profiles.mjs && node --check electron/window-preload.cjs && node --check electron/splash-preload.cjs && node --check electron/splash.mjs && node --check electron/titlebar-preload.cjs && node --check electron/titlebar.mjs && node --check electron/dashboard-preload.cjs && node --check electron/dashboard.mjs && node --check test/runtime-manager.test.mjs && node --check test/profiles.test.mjs",
+    "check": "node --check electron/main.mjs && node --check electron/runtime-manager.mjs && node --check electron/cloud.mjs && node --check electron/profiles.mjs && node --check electron/window-preload.cjs && node --check electron/splash-preload.cjs && node --check electron/splash.mjs && node --check electron/titlebar-preload.cjs && node --check electron/titlebar.mjs && node --check electron/dashboard-preload.cjs && node --check electron/dashboard.mjs && node --check test/runtime-manager.test.mjs && node --check test/profiles.test.mjs && node --check test/profiles-localwp.test.mjs",
     "build:win": "electron-builder --win portable"
   },
   "dependencies": {
@@ -21,14 +21,37 @@
     "appId": "com.thinkiac.desktop",
     "productName": "ThinkIac",
     "asar": true,
-    "protocols": [{ "name": "ThinkIac", "schemes": ["thinkiac"] }],
-    "extraResources": [{ "from": "runtime-bundle", "to": "runtime-bundle" }],
-    "files": ["electron/**/*", "package.json"],
+    "protocols": [
+      {
+        "name": "ThinkIac",
+        "schemes": [
+          "thinkiac"
+        ]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "runtime-bundle",
+        "to": "runtime-bundle"
+      }
+    ],
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
     "win": {
       "icon": "build/icon.ico",
-      "target": [{ "target": "portable", "arch": ["x64"] }]
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
-    "portable": { "artifactName": "ThinkIac-${version}-win-x64.exe" }
+    "portable": {
+      "artifactName": "ThinkIac-${version}-win-x64.exe"
+    }
   }
 }
-
