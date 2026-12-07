@@ -40,6 +40,7 @@
       --tk-mono: 'Ubuntu Mono', monospace;
     }
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     html, body { height: 100%; }
     body {
       margin: 0;
@@ -75,7 +76,7 @@
       text-transform: uppercase;
       color: var(--muted);
     }
-    .side-list { overflow-y: auto; }
+    .side-list { flex: 1; min-height: 0; overflow-y: auto; }
     .side-item {
       display: flex;
       align-items: center;
@@ -324,7 +325,7 @@
       border-radius: var(--radius-m);
       box-shadow: var(--shadow);
     }
-    .menu button { justify-content: flex-start; width: 100%; background: transparent; }
+    .menu button { justify-content: flex-start; width: 100%; white-space: nowrap; background: transparent; }
     .menu button:hover { background: var(--surface); }
     .pkg-row {
       display: grid;
@@ -424,8 +425,8 @@
       <div class="create-row">
         <button type="button" class="side-create" id="show-create"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg> Create</button>
         <button type="button" class="side-import" id="import-profile" title="Import environment"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m19 21-7-4-7 4"/><path d="M5 12H3a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2h-2"/></svg> Import</button>
-      <div class="app-update" id="app-update"></div>
       </div>
+      <div class="app-update" id="app-update"></div>
     </div>
   </aside>
 
@@ -434,14 +435,14 @@
 
     <div class="panel" id="create-panel" hidden>
       <h2>Create environment</h2>
-      <p class="panel-sub">A local environment installs on first start — the download is its first boot, which can take a few minutes. A cloud environment is just a link, opened in its own window.</p>
+      <p class="panel-sub">A local environment installs on first start. This can take a few minutes.</p>
       <p class="form-error" id="create-error"></p>
       <div class="field" id="field-name">
         <label for="profile-name">Environment name</label>
         <input id="profile-name" type="text" autocomplete="off" placeholder="E.g. Work">
         <p class="error"></p>
       </div>
-      <div class="field check">
+      <div class="field check" id="cloud-option" hidden>
         <input id="cloud-toggle" type="checkbox">
         <label for="cloud-toggle">Cloud environment</label>
       </div>

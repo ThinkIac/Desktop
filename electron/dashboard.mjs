@@ -15,6 +15,7 @@ const importButton = document.getElementById('import-profile')
 const appUpdateEl = document.getElementById('app-update')
 const createSubmit = document.getElementById('create-submit')
 const createCancel = document.getElementById('create-cancel')
+const cloudOption = document.getElementById('cloud-option')
 const cloudToggle = document.getElementById('cloud-toggle')
 const cloudFields = document.getElementById('cloud-fields')
 const localFields = document.getElementById('local-fields')
@@ -181,11 +182,11 @@ function localDetail(env) {
   <h1>${esc(env.name)} ${status}</h1>
   <p class="subtitle">base <code>${esc(env.base)}</code> · ${esc(formatLastUsed(env.lastUsedAt))}</p>
   <div class="actions">
-    <button type="button" class="primary" data-action="open">${icon('play')} ${running ? 'Open' : 'Start'}</button>
-    ${running ? `<button type="button" data-action="stop">${icon('square')} Stop</button><button type="button" data-action="restart">${icon('rotateCw')} Restart</button>` : ''}
-    <button type="button" class="danger" data-action="delete">${icon('trash')} Delete</button>
-    <button type="button" data-action="open-log">${icon('fileText')} Logs</button>
-    <button type="button" data-action="open-folder">${icon('folder')} Workspace</button>
+    <button type="button" class="primary icon-btn" data-action="open" title="${running ? 'Open' : 'Start'}" aria-label="${running ? 'Open' : 'Start'}" ${starting ? 'disabled' : ''}>${icon('play')}</button>
+    ${running ? `<button type="button" class="icon-btn" data-action="stop" title="Stop" aria-label="Stop">${icon('square')}</button><button type="button" class="icon-btn" data-action="restart" title="Restart" aria-label="Restart">${icon('rotateCw')}</button>` : ''}
+    <button type="button" class="danger icon-btn" data-action="delete" title="Delete" aria-label="Delete">${icon('trash')}</button>
+    <button type="button" class="icon-btn" data-action="open-log" title="Logs" aria-label="Logs">${icon('fileText')}</button>
+    <button type="button" class="icon-btn" data-action="open-folder" title="Workspace" aria-label="Workspace">${icon('folder')}</button>
     <span class="menu-wrap">
       <button type="button" class="icon-btn" data-action="toggle-more" aria-haspopup="true" aria-expanded="${moreMenuOpen}" aria-label="More actions">${icon('more')}</button>
       <span class="menu" data-more-menu ${moreMenuOpen ? '' : 'hidden'}>
@@ -406,6 +407,7 @@ async function refresh() {
     return
   }
   environments = data.environments
+  cloudOption.hidden = data.cloudEnabled !== true
   if (selected !== 'create' && !environments.some((item) => item.id === selected)) {
     selected = environments[0]?.id ?? 'cloud'
   }
@@ -449,6 +451,8 @@ function showCreate() {
   quickResult.hidden = true
   createError.classList.remove('show')
   createError.textContent = ''
+  cloudToggle.checked = false
+  toggleCloudFields()
   render()
   refreshBlueprints()
   document.getElementById('profile-name').focus()
@@ -602,7 +606,7 @@ createSubmit.addEventListener('click', async () => {
     setFieldError('field-url', '')
     createError.classList.remove('show')
     const name = document.getElementById('profile-name').value
-    if (cloudToggle.checked) {
+    if (!cloudOption.hidden && cloudToggle.checked) {
       const result = await window.dashboard.createCloudEnvironment({
         name,
         url: document.getElementById('cloud-url').value,
@@ -744,6 +748,7 @@ detailEl.addEventListener('click', async (event) => {
   if (!env) return
   const id = env.id
   if (action === 'open') {
+    if (env.starting) return
     button.disabled = true
     try { await window.dashboard.openProfile(id) } finally { button.disabled = false }
     return
@@ -920,7 +925,7 @@ detailEl.addEventListener('click', async (event) => {
       button.textContent = 'Confirm delete?'
       setTimeout(() => {
         button.classList.remove('armed')
-        button.innerHTML = `${icon('trash')} Delete`
+        button.innerHTML = icon('trash')
       }, 4000)
       return
     }
