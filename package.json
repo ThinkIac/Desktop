@@ -7,11 +7,12 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "check": "node --check electron/main.mjs && node --check electron/runtime-manager.mjs && node --check electron/cloud.mjs && node --check electron/profiles.mjs && node --check electron/window-preload.cjs && node --check electron/splash-preload.cjs && node --check electron/splash.mjs && node --check electron/titlebar-preload.cjs && node --check electron/titlebar.mjs && node --check electron/dashboard-preload.cjs && node --check electron/dashboard.mjs && node --check test/runtime-manager.test.mjs && node --check test/profiles.test.mjs && node --check test/profiles-localwp.test.mjs",
+    "check": "node --check electron/main.mjs && node --check electron/runtime-manager.mjs && node --check electron/cloud.mjs && node --check electron/cloud-environments.mjs && node --check electron/packages.mjs && node --check electron/app-update.mjs && node --check electron/profiles.mjs && node --check electron/window-preload.cjs && node --check electron/splash-preload.cjs && node --check electron/splash.mjs && node --check electron/titlebar-preload.cjs && node --check electron/titlebar.mjs && node --check electron/dashboard-preload.cjs && node --check electron/dashboard.mjs && node --check test/runtime-manager.test.mjs && node --check test/profiles.test.mjs && node --check test/profiles-localwp.test.mjs && node --check test/cloud-environments.test.mjs && node --check test/packages.test.mjs && node --check test/app-update.test.mjs",
     "build:win": "electron-builder --win portable"
   },
   "dependencies": {
-    "extract-zip": "^2.0.1"
+    "extract-zip": "^2.0.1",
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "electron": "^43.1.0",
@@ -52,6 +53,12 @@
     },
     "portable": {
       "artifactName": "ThinkIac-${version}-win-x64.exe"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "ThinkIac",
+      "repo": "Desktop",
+      "releaseType": "prerelease"
     }
   }
 }

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   MIN_PASSWORD_LENGTH,
+  createCloudEnvironment,
   createProfile,
   decryptAdminPassword,
   encryptAdminPassword,
@@ -227,3 +228,34 @@ test('updateStoredAdminPassword persists the new encrypted password', async (t) 
   assert.equal(await updateStoredAdminPassword({ userDataDir: userData, safeStorage: fakeSafeStorage, id: 'missing', newPassword: 'a new long password' }), null)
 })
 
+
+test('createCloudEnvironment stores a link-only environment', async (t) => {
+  const userData = await tempUserData(t)
+  const record = await createCloudEnvironment({
+    userDataDir: userData,
+    name: 'Team Cloud',
+    url: 'https://thinkiac.cloud/view/auth',
+  })
+  assert.equal(record.kind, 'cloud')
+  assert.equal(record.cloudUrl, 'https://thinkiac.cloud/view/auth')
+  assert.equal(record.adminPasswordEncrypted, '')
+  assert.equal((await loadProfiles(userData)).profiles.length, 1)
+  assert.equal((await loadProfiles(userData)).profiles[0].kind, 'cloud')
+})
+
+test('createCloudEnvironment rejects bad links and duplicate names', async (t) => {
+  const userData = await tempUserData(t)
+  await assert.rejects(
+    createCloudEnvironment({ userDataDir: userData, name: 'Cloud', url: 'http://thinkiac.cloud/view/auth' }),
+    /must use https/,
+  )
+  await assert.rejects(
+    createCloudEnvironment({ userDataDir: userData, name: 'Cloud', url: 'not a link' }),
+    /valid link/,
+  )
+  await createCloudEnvironment({ userDataDir: userData, name: 'Cloud', url: 'https://thinkiac.cloud/view/auth' })
+  await assert.rejects(
+    createCloudEnvironment({ userDataDir: userData, name: 'cloud', url: 'https://thinkiac.cloud/view/auth' }),
+    /already exists/,
+  )
+})

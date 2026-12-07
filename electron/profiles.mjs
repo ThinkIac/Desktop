@@ -1,19 +1,23 @@
-// Local profiles for the Desktop: store in userData + validation + admin
-// credentials kept with safeStorage (never in plain text).
+// Local environments for the Desktop: store in userData + validation +
+// admin credentials kept with safeStorage (never in plain text).
 //
 // The store lives in <userData>/profiles.json:
 //   { version: 1,
 //     profiles: [{ id, slug, name, base, createdAt, lastUsedAt,
 //                    adminUsername, adminEmail,
-//                    adminPasswordEncrypted }],
+//                    adminPasswordEncrypted,
+//                    kind: 'local' | 'cloud', cloudUrl }],
 //     blueprints: [{ id, name, base, createdAt, sourceProfileId }] }
-// Each profile has its rootDir in <userData>/profiles/<id>/ (runtime,
-// data, port, runtime.log, profile.json + profile.lock.json).
+// Each local environment has its rootDir in
+// <userData>/profiles/<id>/ (runtime, data, port, runtime.log,
+// profile.json + profile.lock.json). A cloud environment is only a
+// record (name + link) — it has no directory, admin or runtime.
 // The `slug` is the manifest name (it must match /^[\w-]+$/ from
 // launcher/profile.mjs); the `name` is the label the user sees.
 //
-// Blueprints (LocalWP-style) are saved profile templates: a name and a
-// base. Creating a profile from a blueprint uses the blueprint's base.
+// Blueprints (LocalWP-style) are saved environment templates: a name and
+// a base. Creating an environment from a blueprint uses the blueprint's
+// base.
 //
 // This module does not import 'electron': safeStorage is injected
 // ({ isEncryptionAvailable, encryptString, decryptString }) so the
@@ -21,6 +25,7 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { validateCloudEnvironmentUrl } from './cloud-environments.mjs'
 
 export const STORE_VERSION = 1
 export const PROFILE_BASES = ['default']
@@ -90,7 +95,7 @@ export function validateAdmin(input = {}) {
 
 export function validateProfileName(raw) {
   const name = String(raw || '').trim()
-  if (!name) return { valid: false, reason: 'Enter a name for the profile.' }
+  if (!name) return { valid: false, reason: 'Enter a name for the environment.' }
   if (name.length > MAX_PROFILE_NAME_LENGTH) {
     return { valid: false, reason: `The name can be at most ${MAX_PROFILE_NAME_LENGTH} characters.` }
   }
@@ -180,10 +185,10 @@ export function formatBytes(bytes) {
   return `${size.toFixed(size < 10 ? 1 : 0)} ${units[unit]}`
 }
 
-// Display name for a cloned profile, kept within the name limit.
+// Display name for a cloned environment, kept within the name limit.
 export function cloneDisplayName(name) {
   const suffix = ' (copy)'
-  const base = String(name || 'Profile').trim()
+  const base = String(name || 'Environment').trim()
   if ((base + suffix).length <= MAX_PROFILE_NAME_LENGTH) return base + suffix
   return base.slice(0, MAX_PROFILE_NAME_LENGTH - suffix.length) + suffix
 }
@@ -224,7 +229,10 @@ export async function loadProfiles(userDataDir) {
     }
     return {
       version: STORE_VERSION,
-      profiles: parsed.profiles,
+      profiles: parsed.profiles.map((profile) => ({
+        ...profile,
+        kind: profile.kind === 'cloud' ? 'cloud' : 'local',
+      })),
       blueprints: Array.isArray(parsed.blueprints) ? parsed.blueprints : [],
     }
   } catch (error) {
@@ -285,6 +293,7 @@ function insertProfileRecord(store, { name, base, admin, adminPasswordEncrypted 
     slug: uniqueSlug(store.profiles, slugifyProfileName(name)),
     name,
     base,
+    kind: 'local',
     createdAt: new Date().toISOString(),
     lastUsedAt: null,
     adminUsername: admin.username,
@@ -297,7 +306,7 @@ function insertProfileRecord(store, { name, base, admin, adminPasswordEncrypted 
 
 function assertUniqueProfileName(store, name) {
   if (store.profiles.some((profile) => profile.name.toLowerCase() === name.toLowerCase())) {
-    throw Object.assign(new Error(`A profile named "${name}" already exists.`), { field: 'name' })
+    throw Object.assign(new Error(`An environment named "${name}" already exists.`), { field: 'name' })
   }
 }
 
@@ -355,6 +364,36 @@ export async function createQuickProfile({ userDataDir, safeStorage, name, base 
   record.slug = slug
   await saveProfiles(userDataDir, store)
   return { profile: record, password, username: quickAdmin.username, email: quickAdmin.email }
+}
+
+// A cloud environment is only a record (name + link): no directory,
+// no admin, no runtime. It opens in the system browser. The link must
+// already have passed validation in the main process (trusted
+// thinkiac.cloud host, or a fetched page that proves it is ThinkIac);
+// this only re-checks the shape, so a bad record can never be stored.
+export async function createCloudEnvironment({ userDataDir, name, url }) {
+  const checkedName = validateProfileName(name)
+  if (!checkedName.valid) throw Object.assign(new Error(checkedName.reason), { field: 'name' })
+  const checkedUrl = validateCloudEnvironmentUrl(url)
+  if (!checkedUrl.valid) throw Object.assign(new Error(checkedUrl.reason), { field: 'url' })
+  const store = await loadProfiles(userDataDir)
+  assertUniqueProfileName(store, checkedName.name)
+  const record = {
+    id: randomUUID(),
+    slug: uniqueSlug(store.profiles, slugifyProfileName(checkedName.name)),
+    name: checkedName.name,
+    base: 'cloud',
+    kind: 'cloud',
+    cloudUrl: checkedUrl.url,
+    createdAt: new Date().toISOString(),
+    lastUsedAt: null,
+    adminUsername: '',
+    adminEmail: '',
+    adminPasswordEncrypted: '',
+  }
+  store.profiles.push(record)
+  await saveProfiles(userDataDir, store)
+  return record
 }
 
 // Creates a profile record from an exported profile (issue #8). The
@@ -491,8 +530,8 @@ export function buildExportMetadata(profile) {
 }
 
 export function validateExportMetadata(raw) {
-  if (!raw || typeof raw !== 'object') return { valid: false, reason: 'This folder is not a ThinkIac profile export.' }
-  if (raw.format !== EXPORT_FORMAT) return { valid: false, reason: 'This folder is not a ThinkIac profile export.' }
+  if (!raw || typeof raw !== 'object') return { valid: false, reason: 'This folder is not a ThinkIac environment export.' }
+  if (raw.format !== EXPORT_FORMAT) return { valid: false, reason: 'This folder is not a ThinkIac environment export.' }
   if (raw.formatVersion !== EXPORT_FORMAT_VERSION) {
     return { valid: false, reason: `Unsupported profile export version: ${raw.formatVersion}.` }
   }
@@ -508,7 +547,10 @@ export async function removeProfileDir(userDataDir, profile) {
 }
 
 // Copies the base profile (default) from the installed runtime into the
-// profile rootDir, with the manifest name replaced by the slug. The
+// profile rootDir, with the manifest name replaced by the slug. The base
+// files live in the installed runtime because ensureRuntime provides them
+// (bundled with the app, or downloaded from ThinkIac/ThinkIac): the
+// runtime ZIP itself does not ship profiles/default.json. The
 // launcher resolves the lock by manifest path (profile.json ->
 // profile.lock.json), so both files must sit side by side. Idempotent: if
 // they already exist with the same content, they are reused; if the

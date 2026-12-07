@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR" data-theme="dark">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'self'">
@@ -12,8 +12,10 @@
       font-display: swap;
     }
     [data-theme="dark"] {
-      --tk-bg: #111111;
+      --tk-bg: #141414;
       --tk-text: #f5f5f5;
+      --tk-muted: #929292;
+      --tk-surface-2: #262626;
       --tk-font: Ubuntu, system-ui, sans-serif;
     }
     body {
@@ -71,17 +73,18 @@
       color: var(--tk-text);
       opacity: .45;
       text-align: center;
-      transition: opacity 400ms ease-out;
+      transition: opacity 220ms ease-out;
     }
     .cancel {
       font: 500 14px/1 var(--tk-font);
       color: var(--tk-text);
-      background: transparent;
-      border: 1px solid currentColor;
-      border-radius: 999px;
+      background: var(--tk-surface-2);
+      border: none;
+      border-radius: 10px;
       padding: 10px 22px;
       cursor: pointer;
       opacity: .8;
+      transition: opacity 220ms ease-out;
     }
     .cancel:hover { opacity: 1; }
     .cancel:disabled { opacity: .4; cursor: default; }
@@ -100,7 +103,7 @@
 </head>
 <body>
   <main class="wrap">
-    <div class="sigma" role="status" aria-label="Carregando ThinkIac">
+    <div class="sigma" role="status" aria-label="Loading ThinkIac">
       <span class="glyph track" aria-hidden="true">Σ</span>
       <span class="glyph mask" aria-hidden="true"><span class="fill">Σ</span></span>
     </div>

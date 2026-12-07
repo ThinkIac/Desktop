@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'self'">
@@ -11,29 +11,33 @@
       font-weight: 500;
       font-display: swap;
     }
-    /* LocalWP-style: dark sidebar with the profile list, light content
-       with the selected item's detail, and a single green accent for the
-       main action and the "running" state. */
+    /* Black & White theme: subtle monochrome, dark mode, clean surfaces,
+       no visible borders. Surfaces are told apart by tone, not by lines. */
     :root {
-      --side-bg: #202020;
-      --side-bg-hover: rgba(255, 255, 255, .05);
-      --side-bg-selected: rgba(255, 255, 255, .09);
-      --side-text: #f5f5f5;
-      --side-muted: rgba(245, 245, 245, .55);
-      --side-border: rgba(255, 255, 255, .09);
-      --content-bg: #f7f7f4;
-      --card-bg: #ffffff;
-      --text: #1c1c1c;
-      --muted: #6f6f68;
-      --border: #e5e5df;
-      --border-strong: #d8d8d0;
-      --accent: #2f9e44;
-      --accent-hover: #2b8a3d;
-      --danger: #c92a2a;
-      --danger-soft: rgba(201, 42, 42, .08);
-      --ok: #2f9e44;
-      --idle: #9a9a92;
+      --bg: #141414;
+      --surface: #1c1c1c;
+      --surface-2: #262626;
+      --text: #f5f5f5;
+      --text-2: #b0b0b0;
+      --muted: #929292;
+      --accent: #f5f5f5;
+      --on-accent: #141414;
+      --link: #ffffff;
+      --focus: #d8d8d8;
+      --selection: rgba(255, 255, 255, .22);
+      --success: #8fd3a5;
+      --warning: #f0d38a;
+      --error: #f09b9b;
+      --info: #a9c8e8;
+      --border: rgba(255, 255, 255, 0);
+      --radius-s: 4px;
+      --radius-m: 10px;
+      --radius-l: 16px;
+      --shadow: 0 8px 24px rgba(0, 0, 0, .08);
+      --overlay: rgba(0, 0, 0, .5);
+      --scrollbar: #666666;
       --tk-font: Ubuntu, system-ui, sans-serif;
+      --tk-mono: 'Ubuntu Mono', monospace;
     }
     * { box-sizing: border-box; }
     html, body { height: 100%; }
@@ -42,40 +46,34 @@
       display: flex;
       min-height: 100dvh;
       color: var(--text);
-      background: var(--content-bg);
+      background: var(--bg);
       font: 400 14px/1.5 var(--tk-font);
     }
+    ::selection { background: var(--selection); }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    a { color: var(--link); }
+    code { font-family: var(--tk-mono); font-size: 13px; }
+    button, input, select { transition: background 220ms ease-out, color 220ms ease-out, opacity 220ms ease-out; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+    svg { flex: none; }
     /* ─── Sidebar ─── */
     .sidebar {
       flex: none;
       width: 264px;
       display: flex;
       flex-direction: column;
-      color: var(--side-text);
-      background: var(--side-bg);
-    }
-    .brand {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-      padding: 20px 18px 14px;
-      font-size: 19px;
-      font-weight: 500;
-    }
-    .brand .sigma { opacity: .6; font-size: 17px; }
-    .brand small {
-      margin-left: auto;
-      font-size: 11px;
-      font-weight: 400;
-      color: var(--side-muted);
+      color: var(--text);
+      background: var(--surface);
     }
     .side-label {
-      padding: 14px 18px 6px;
+      padding: 20px 16px 8px;
       font-size: 11px;
       font-weight: 500;
       letter-spacing: .09em;
       text-transform: uppercase;
-      color: var(--side-muted);
+      color: var(--muted);
     }
     .side-list { overflow-y: auto; }
     .side-item {
@@ -83,29 +81,27 @@
       align-items: center;
       gap: 10px;
       width: 100%;
-      padding: 9px 18px;
+      padding: 10px 16px;
       text-align: left;
-      color: var(--side-text);
+      color: var(--text);
       background: transparent;
       border: none;
-      border-left: 2px solid transparent;
       cursor: pointer;
       font: 400 14px/1.4 var(--tk-font);
     }
-    .side-item:hover { background: var(--side-bg-hover); }
-    .side-item.selected {
-      background: var(--side-bg-selected);
-      border-left-color: var(--accent);
-    }
+    .side-item:hover { background: var(--surface-2); }
+    .side-item.selected { background: var(--bg); border-radius: var(--radius-m) 0 0 var(--radius-m); box-shadow: none; margin-left: 4px; margin-right: 0; width: calc(100% - 4px); }
     .side-item .dot {
       flex: none;
       width: 8px;
       height: 8px;
       border-radius: 50%;
-      background: var(--idle);
+      background: var(--muted);
     }
-    .side-item .dot.running { background: #4ade80; }
-    .side-item .dot.fixed { background: #7fb5ff; border-radius: 2px; }
+    .side-item .dot.running { background: var(--success); }
+    .side-item .dot.starting { background: var(--warning); }
+    .side-item .dot.cloud { background: var(--info); border-radius: 2px; }
+    .side-item .item-icon { color: var(--text-2); display: flex; }
     .side-item .item-text { min-width: 0; flex: 1; }
     .side-item .item-name {
       display: block;
@@ -116,32 +112,83 @@
     .side-item .item-meta {
       display: block;
       font-size: 12px;
-      color: var(--side-muted);
+      color: var(--muted);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
+    .side-item .badge {
+      flex: none;
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-2);
+      background: var(--surface-2);
+      padding: 2px 6px;
+      border-radius: var(--radius-s);
+    }
+    .side-item.selected .badge { background: var(--surface-2); }
     .side-foot {
       margin-top: auto;
-      padding: 14px 18px 18px;
-      border-top: 1px solid var(--side-border);
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
+      padding: 16px;
     }
-    .side-foot p { margin: 0 0 2px; font-size: 12px; line-height: 1.5; color: var(--side-muted); }
+    .create-row { display: flex; gap: 8px; }
     .side-create {
-      width: 100%;
-      padding: 9px 12px;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 12px;
       font: 500 13px/1 var(--tk-font);
-      color: var(--side-text);
-      background: rgba(255, 255, 255, .08);
-      border: 1px solid var(--side-border);
-      border-radius: 8px;
+      color: var(--on-accent);
+      background: var(--accent);
+      border: none;
+      border-radius: var(--radius-m);
       cursor: pointer;
     }
-    .side-create:hover { background: rgba(255, 255, 255, .13); }
-    .side-create.secondary { background: transparent; }
+    .side-create:hover { opacity: .88; }
+    .side-import {
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 14px;
+      font: 500 13px/1 var(--tk-font);
+      color: var(--text);
+      background: var(--surface-2);
+      border: none;
+      border-radius: var(--radius-m);
+      cursor: pointer;
+    }
+    .side-import:hover { background: var(--bg); }
+    .side-import:disabled { opacity: .45; cursor: default; }
+    .app-update {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--surface-2);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .app-update .app-update-top { display: flex; align-items: center; gap: 8px; }
+    .app-update .app-update-version { color: var(--text-2); font-weight: 500; }
+    .app-update .app-update-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .app-update .app-update-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .app-update button {
+      padding: 6px 10px;
+      font: 500 12px/1 var(--tk-font);
+      color: var(--text);
+      background: var(--surface-2);
+      border: none;
+      border-radius: var(--radius-s);
+      cursor: pointer;
+    }
+    .app-update button:hover { background: var(--bg); }
+    .app-update button.primary { color: var(--on-accent); background: var(--accent); }
+    .app-update button:disabled { opacity: .45; cursor: default; }
+    .app-update .app-update-bar { height: 6px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
+    .app-update .app-update-fill { height: 100%; background: var(--accent); }
     /* ─── Content ─── */
     .content {
       flex: 1;
@@ -167,7 +214,7 @@
       font-weight: 500;
       line-height: 1.2;
     }
-    .detail .subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+    .detail .subtitle { margin: 8px 0 0; color: var(--text-2); font-size: 14px; }
     .status {
       display: inline-flex;
       align-items: center;
@@ -177,54 +224,59 @@
       font-weight: 500;
       padding: 4px 10px;
       border-radius: 999px;
-      border: 1px solid var(--border-strong);
-      color: var(--muted);
-      background: var(--card-bg);
+      color: var(--text-2);
+      background: var(--surface-2);
     }
-    .status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
-    .status.running { color: var(--ok); border-color: rgba(47, 158, 68, .4); }
-    .status.running .dot { background: var(--ok); }
-    .status.fixed { color: #2b6cb0; border-color: rgba(43, 108, 176, .35); }
-    .status.fixed .dot { background: #2b6cb0; border-radius: 2px; }
+    .status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+    .status.running { color: var(--success); }
+    .status.running .dot { background: var(--success); }
+    .status.starting { color: var(--warning); }
+    .status.starting .dot { background: var(--warning); }
+    .status.cloud { color: var(--info); }
+    .status.cloud .dot { background: var(--info); border-radius: 2px; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 26px; }
     button {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
       font: 500 13px/1 var(--tk-font);
       color: var(--text);
-      background: var(--card-bg);
-      border: 1px solid var(--border-strong);
-      border-radius: 8px;
+      background: var(--surface-2);
+      border: none;
+      border-radius: var(--radius-m);
       padding: 10px 16px;
       cursor: pointer;
     }
-    button:hover { border-color: #b9b9ae; }
+    button:hover { background: var(--surface); }
     button:disabled { opacity: .45; cursor: default; }
     button.primary {
-      color: #fff;
+      color: var(--on-accent);
       background: var(--accent);
-      border-color: transparent;
     }
-    button.primary:hover { background: var(--accent-hover); }
-    button.danger { color: var(--danger); }
-    button.danger.armed { background: var(--danger-soft); border-color: rgba(201, 42, 42, .5); }
+    button.primary:hover { opacity: .88; background: var(--accent); }
+    button.danger { color: var(--error); }
+    button.danger.armed { background: rgba(240, 155, 155, .12); }
+    button.icon-btn { padding: 10px; }
     .info {
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
+      background: var(--surface);
+      border-radius: var(--radius-m);
       overflow: hidden;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
     }
     .info-row {
       display: flex;
       gap: 16px;
       padding: 13px 18px;
-      border-top: 1px solid var(--border);
     }
-    .info-row:first-child { border-top: none; }
+    .info-row + .info-row { border-top: 1px solid var(--surface-2); }
     .info-row .label { flex: none; width: 150px; color: var(--muted); font-size: 13px; }
     .info-row .value { min-width: 0; font-size: 14px; }
     .info-row .value code { font-size: 13px; }
+    .info-row .value .row-actions { display: inline-flex; gap: 8px; margin-left: 8px; }
+    .info-row .value .row-actions button { padding: 6px 10px; }
     .section-title {
-      margin: 0 0 10px;
+      margin: 24px 0 10px;
       font-size: 12px;
       font-weight: 500;
       letter-spacing: .09em;
@@ -232,76 +284,148 @@
       color: var(--muted);
     }
     .empty { color: var(--muted); font-size: 14px; padding: 24px 0; }
+    .banner {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      margin: 0 0 16px;
+      padding: 12px 16px;
+      border-radius: var(--radius-m);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .banner .banner-text { flex: 1; min-width: 0; }
+    .banner .banner-text code { font-size: 12px; }
+    .banner.progress { background: var(--surface); color: var(--text-2); }
+    .banner.progress .spinner {
+      flex: none;
+      width: 14px;
+      height: 14px;
+      margin-top: 2px;
+      border: 2px solid var(--surface-2);
+      border-top-color: var(--warning);
+      border-radius: 50%;
+      animation: spin 900ms linear infinite;
+    }
+    .banner.error { background: rgba(240, 155, 155, .12); color: var(--error); }
+    .banner button { margin-left: auto; }
+    .menu-wrap { position: relative; display: inline-flex; }
+    .menu {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 210px;
+      padding: 6px;
+      background: var(--surface-2);
+      border-radius: var(--radius-m);
+      box-shadow: var(--shadow);
+    }
+    .menu button { justify-content: flex-start; width: 100%; background: transparent; }
+    .menu button:hover { background: var(--surface); }
+    .pkg-row {
+      display: grid;
+      grid-template-columns: 34px minmax(0, 1fr) auto;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 14px;
+    }
+    .pkg-row + .pkg-row { border-top: 1px solid var(--surface-2); }
+    .pkg-row.disabled { opacity: .68; }
+    .pkg-icon {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      overflow: hidden;
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .pkg-icon img { width: 100%; height: 100%; object-fit: cover; }
+    .pkg-icon svg { width: 18px; height: 18px; }
+    .pkg-icon-initial { font-size: 15px; font-weight: 600; color: var(--muted); }
+    .pkg-icon:has(img) .pkg-icon-initial, .pkg-icon:has(svg) .pkg-icon-initial { display: none; }
+    .pkg-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .pkg-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+    .pkg-name code { font-size: 13px; }
+    .pkg-desc { color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pkg-side { display: inline-flex; align-items: center; gap: 8px; }
+    .pkg-side button { padding: 6px 10px; }
+    .pkg-pager { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .pkg-pager .pager-info { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) {
+      .banner.progress .spinner { animation: none; }
+    }
     /* ─── Forms ─── */
     .panel {
       max-width: 640px;
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 22px;
+      background: var(--surface);
+      border-radius: var(--radius-l);
+      padding: 24px;
+      box-shadow: var(--shadow);
     }
     .panel h2 { margin: 0 0 4px; font-size: 18px; font-weight: 500; }
-    .panel .panel-sub { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+    .panel .panel-sub { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
     .field { margin-bottom: 14px; }
     .field label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 5px; }
     .field input, .field select {
       width: 100%;
       font: 400 14px/1.4 var(--tk-font);
       color: var(--text);
-      background: var(--content-bg);
-      border: 1px solid var(--border-strong);
-      border-radius: 8px;
-      padding: 9px 11px;
+      background: var(--surface-2);
+      border: none;
+      border-radius: var(--radius-m);
+      padding: 10px 12px;
     }
-    .field input:focus, .field select:focus {
-      outline: 2px solid rgba(47, 158, 68, .5);
-      outline-offset: 1px;
-      border-color: var(--accent);
-    }
-    .field .error { display: none; color: var(--danger); font-size: 12px; margin-top: 4px; }
+    .field input::placeholder { color: var(--muted); }
+    .field .error { display: none; color: var(--error); font-size: 12px; margin-top: 4px; }
     .field.invalid .error { display: block; }
-    .field.invalid input { border-color: var(--danger); }
+    .field.invalid input { outline: 2px solid var(--error); outline-offset: 1px; }
     .field.check { display: flex; align-items: center; gap: 8px; }
-    .field.check input { width: auto; }
+    .field.check input { width: auto; accent-color: var(--accent); }
     .field.check label { margin-bottom: 0; font-weight: 400; }
     .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
-    .form-error { display: none; color: var(--danger); font-size: 13px; margin: 0 0 14px; }
+    .form-error { display: none; color: var(--error); font-size: 13px; margin: 0 0 14px; }
     .form-error.show { display: block; }
     .reset-form {
       max-width: 640px;
       margin-top: 4px;
-      background: var(--card-bg);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 18px;
+      background: var(--surface);
+      border-radius: var(--radius-l);
+      padding: 20px;
+      box-shadow: var(--shadow);
     }
     .reset-form .note { color: var(--muted); font-size: 12px; margin: 0 0 12px; }
     .result { font-size: 13px; margin: 12px 0 0; }
-    .result.error { color: var(--danger); }
-    .result.ok { color: var(--ok); }
+    .result.error { color: var(--error); }
+    .result.ok { color: var(--success); }
     .quick-result {
       max-width: 640px;
       margin-top: 16px;
-      background: var(--card-bg);
-      border: 1px solid rgba(47, 158, 68, .4);
-      border-radius: 12px;
-      padding: 18px;
+      background: var(--surface);
+      border-radius: var(--radius-l);
+      padding: 20px;
+      box-shadow: var(--shadow);
     }
     .quick-result h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
-    .quick-result p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+    .quick-result p { margin: 0 0 12px; color: var(--text-2); font-size: 13px; }
   </style>
 </head>
 <body>
   <aside class="sidebar">
-    <div class="brand"><span class="sigma">Σ</span> ThinkIac <small>Desktop</small></div>
-    <div class="side-label">Cloud</div>
-    <div class="side-list" id="cloud-list"></div>
-    <div class="side-label">Local profiles</div>
-    <div class="side-list" id="profile-list"></div>
+    <div class="side-label">Environments</div>
+    <div class="side-list" id="environment-list"></div>
     <div class="side-foot">
-      <p>Local profiles only run on this machine: each has its own data, port and admin.</p>
-      <button type="button" class="side-create" id="show-create">+ Create new profile</button>
-      <button type="button" class="side-create secondary" id="import-profile">Import profile…</button>
+      <div class="create-row">
+        <button type="button" class="side-create" id="show-create"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg> Create</button>
+        <button type="button" class="side-import" id="import-profile" title="Import environment"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m19 21-7-4-7 4"/><path d="M5 12H3a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2h-2"/></svg> Import</button>
+      <div class="app-update" id="app-update"></div>
+      </div>
     </div>
   </aside>
 
@@ -309,53 +433,67 @@
     <div class="detail" id="detail"></div>
 
     <div class="panel" id="create-panel" hidden>
-      <h2>Create new profile</h2>
-      <p class="panel-sub">The profile is installed on first start — the download is its first boot, which can take a few minutes.</p>
+      <h2>Create environment</h2>
+      <p class="panel-sub">A local environment installs on first start — the download is its first boot, which can take a few minutes. A cloud environment is just a link, opened in its own window.</p>
       <p class="form-error" id="create-error"></p>
       <div class="field" id="field-name">
-        <label for="profile-name">Profile name</label>
+        <label for="profile-name">Environment name</label>
         <input id="profile-name" type="text" autocomplete="off" placeholder="E.g. Work">
         <p class="error"></p>
       </div>
-      <div class="field">
-        <label for="profile-base">Base</label>
-        <select id="profile-base">
-          <option value="default">default — the full ThinkIac profile</option>
-        </select>
-        <p class="hint">Blueprints you save appear here as bases.</p>
-      </div>
       <div class="field check">
-        <input id="profile-manual-admin" type="checkbox">
-        <label for="profile-manual-admin">Set the admin manually</label>
+        <input id="cloud-toggle" type="checkbox">
+        <label for="cloud-toggle">Cloud environment</label>
       </div>
-      <p class="hint" id="quick-hint">Quick create: the admin is generated for you — username from the profile name, email &lt;name&gt;@local.thinkiac and a strong password shown once below.</p>
-      <div id="admin-fields" hidden>
-        <div class="field" id="field-username">
-          <label for="admin-username">Admin — username</label>
-          <input id="admin-username" type="text" autocomplete="off" placeholder="E.g. joao">
-          <p class="hint">3–63 characters, lowercase letters/numbers/hyphens. “admin” is reserved.</p>
+      <div id="cloud-fields" hidden>
+        <div class="field" id="field-url">
+          <label for="cloud-url">Link</label>
+          <input id="cloud-url" type="url" autocomplete="off" value="https://thinkiac.cloud/view/auth" placeholder="https://thinkiac.cloud/view/auth">
+          <p class="hint">Only ThinkIac links are accepted: a thinkiac.cloud address, or a page that names ThinkIac.</p>
           <p class="error"></p>
         </div>
-        <div class="field" id="field-email">
-          <label for="admin-email">Admin — email</label>
-          <input id="admin-email" type="email" autocomplete="off" placeholder="E.g. joao@example.com">
-          <p class="error"></p>
+      </div>
+      <div id="local-fields">
+        <div class="field">
+          <label for="profile-base">Base</label>
+          <select id="profile-base">
+            <option value="default">default — the full ThinkIac profile</option>
+          </select>
+          <p class="hint">Blueprints you save appear here as bases.</p>
         </div>
-        <div class="field" id="field-password">
-          <label for="admin-password">Admin — password</label>
-          <input id="admin-password" type="password" autocomplete="new-password" placeholder="At least 12 characters">
-          <p class="hint">Stored with system encryption (safeStorage) — never in plain text.</p>
-          <p class="error"></p>
+        <div class="field check">
+          <input id="profile-manual-admin" type="checkbox">
+          <label for="profile-manual-admin">Set the admin manually</label>
+        </div>
+        <p class="hint" id="quick-hint">Quick create: the admin is generated for you — username from the environment name, email &lt;name&gt;@local.thinkiac and a strong password shown once below.</p>
+        <div id="admin-fields" hidden>
+          <div class="field" id="field-username">
+            <label for="admin-username">Admin — username</label>
+            <input id="admin-username" type="text" autocomplete="off" placeholder="E.g. joao">
+            <p class="hint">3–63 characters, lowercase letters/numbers/hyphens. “admin” is reserved.</p>
+            <p class="error"></p>
+          </div>
+          <div class="field" id="field-email">
+            <label for="admin-email">Admin — email</label>
+            <input id="admin-email" type="email" autocomplete="off" placeholder="E.g. joao@example.com">
+            <p class="error"></p>
+          </div>
+          <div class="field" id="field-password">
+            <label for="admin-password">Admin — password</label>
+            <input id="admin-password" type="password" autocomplete="new-password" placeholder="At least 12 characters">
+            <p class="hint">Stored with system encryption (safeStorage) — never in plain text.</p>
+            <p class="error"></p>
+          </div>
         </div>
       </div>
       <div class="actions" style="margin-bottom:0;">
-        <button type="button" class="primary" id="create-submit">Create profile</button>
+        <button type="button" class="primary" id="create-submit">Create</button>
         <button type="button" id="create-cancel">Cancel</button>
       </div>
     </div>
 
     <div class="quick-result" id="quick-result" hidden>
-      <h3>Profile created — save these credentials</h3>
+      <h3>Environment created — save these credentials</h3>
       <p>They are shown only once. The password is stored with system encryption; copy it now if you need it.</p>
       <div class="info" style="margin-bottom:12px;">
         <div class="info-row"><span class="label">Username</span><span class="value"><code id="quick-username"></code></span></div>
@@ -364,7 +502,7 @@
       </div>
       <div class="actions" style="margin:0;">
         <button type="button" class="primary" id="quick-copy">Copy password</button>
-        <button type="button" id="quick-open">Start profile now</button>
+        <button type="button" id="quick-open">Start environment now</button>
         <button type="button" id="quick-dismiss">Close</button>
       </div>
     </div>
