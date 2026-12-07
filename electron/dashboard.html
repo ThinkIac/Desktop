@@ -164,6 +164,31 @@
     }
     .side-import:hover { background: var(--bg); }
     .side-import:disabled { opacity: .45; cursor: default; }
+    .app-update {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--surface-2);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .app-update .app-update-top { display: flex; align-items: center; gap: 8px; }
+    .app-update .app-update-version { color: var(--text-2); font-weight: 500; }
+    .app-update .app-update-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .app-update .app-update-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .app-update button {
+      padding: 6px 10px;
+      font: 500 12px/1 var(--tk-font);
+      color: var(--text);
+      background: var(--surface-2);
+      border: none;
+      border-radius: var(--radius-s);
+      cursor: pointer;
+    }
+    .app-update button:hover { background: var(--bg); }
+    .app-update button.primary { color: var(--on-accent); background: var(--accent); }
+    .app-update button:disabled { opacity: .45; cursor: default; }
+    .app-update .app-update-bar { height: 6px; margin-top: 8px; overflow: hidden; border-radius: 3px; background: var(--surface-2); }
+    .app-update .app-update-fill { height: 100%; background: var(--accent); }
     /* ─── Content ─── */
     .content {
       flex: 1;
@@ -399,6 +424,7 @@
       <div class="create-row">
         <button type="button" class="side-create" id="show-create"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg> Create</button>
         <button type="button" class="side-import" id="import-profile" title="Import environment"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m19 21-7-4-7 4"/><path d="M5 12H3a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2h-2"/></svg> Import</button>
+      <div class="app-update" id="app-update"></div>
       </div>
     </div>
   </aside>

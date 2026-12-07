@@ -29,4 +29,6 @@ jobs:
           name: ThinkIac Desktop ${{ github.sha }}
           prerelease: true
           generate_release_notes: true
-          files: dist/*.exe
+          files: |
+            dist/*.exe
+            dist/latest.yml
