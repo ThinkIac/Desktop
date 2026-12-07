@@ -90,7 +90,7 @@
       font: 400 14px/1.4 var(--tk-font);
     }
     .side-item:hover { background: var(--surface-2); }
-    .side-item.selected { background: var(--surface-2); box-shadow: inset 2px 0 0 var(--accent); }
+    .side-item.selected { background: transparent; box-shadow: inset 2px 0 0 var(--accent); }
     .side-item .dot {
       flex: none;
       width: 8px;
@@ -126,7 +126,7 @@
       padding: 2px 6px;
       border-radius: var(--radius-s);
     }
-    .side-item.selected .badge { background: var(--bg); }
+    .side-item.selected .badge { background: var(--surface-2); }
     .side-foot {
       margin-top: auto;
       padding: 16px;
@@ -150,10 +150,12 @@
     .side-create:hover { opacity: .88; }
     .side-import {
       flex: none;
-      width: 38px;
       display: flex;
       align-items: center;
       justify-content: center;
+      gap: 8px;
+      padding: 10px 14px;
+      font: 500 13px/1 var(--tk-font);
       color: var(--text);
       background: var(--surface-2);
       border: none;
@@ -348,7 +350,7 @@
     <div class="side-foot">
       <div class="create-row">
         <button type="button" class="side-create" id="show-create"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg> Create environment</button>
-        <button type="button" class="side-import" id="import-profile" title="Import environment"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
+        <button type="button" class="side-import" id="import-profile" title="Import environment"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m19 21-7-4-7 4"/><path d="M5 12H3a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2h-2"/></svg> Import</button>
       </div>
     </div>
   </aside>

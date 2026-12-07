@@ -158,13 +158,13 @@ function localDetail(env) {
   <p class="eyebrow">Environment</p>
   <h1>${esc(env.name)} ${status}</h1>
   <p class="subtitle">base <code>${esc(env.base)}</code> · ${esc(formatLastUsed(env.lastUsedAt))}</p>
-  ${starting ? `<div class="banner progress"><span class="spinner"></span><span class="banner-text">Starting… ${starting.step && starting.total ? `(${starting.step}/${starting.total}) ` : ''}${esc(starting.message || '')} The first start can take a few minutes.</span></div>` : ''}
   ${startError ? `<div class="banner error"><span class="banner-text">Could not start: ${esc(startError.message)}${startError.logPath ? `<br><code>${esc(startError.logPath)}</code>` : ''}</span><button type="button" data-action="open-log">View logs</button><button type="button" data-action="dismiss-start-error" aria-label="Dismiss">${icon('x')}</button></div>` : ''}
   <div class="actions">
     <button type="button" class="primary" data-action="open">${icon('play')} ${running ? 'Open' : 'Start'}</button>
     ${running ? `<button type="button" data-action="stop">${icon('square')} Stop</button><button type="button" data-action="restart">${icon('rotateCw')} Restart</button>` : ''}
     <button type="button" class="danger" data-action="delete">${icon('trash')} Delete</button>
   </div>
+  ${starting ? `<div class="banner progress"><span class="spinner"></span><span class="banner-text">Starting… ${starting.step && starting.total ? `(${starting.step}/${starting.total}) ` : ''}${esc(starting.message || '')} The first start can take a few minutes.</span></div>` : ''}
   <p class="section-title">Overview</p>
   <div class="info">
     <div class="info-row"><span class="label">Local URL</span><span class="value">${env.localUrl ? `<code>${esc(env.localUrl)}</code> <button type="button" data-action="copy-url" data-value="${esc(env.localUrl)}">${icon('copy')} Copy</button>` : 'Not started yet'}</span></div>
