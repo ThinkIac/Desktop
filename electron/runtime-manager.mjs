@@ -306,8 +306,20 @@ async function ensureRuntimeInstall({ rootDir, bundledDir, onProgress = () => {}
     }
     onProgress(progress(3, 'Verifying the runtime integrity…'))
     assert((await sha256(archive)).toLowerCase() === runtime.platform.sha256.toLowerCase(), 'The runtime SHA-256 check failed.')
+    const extractionStartedAt = Date.now()
     onProgress(progress(4, 'Extracting the local runtime…'))
-    await extract(archive, { dir: staging })
+    // extract-zip does not expose byte-level progress. Keep a visible,
+    // truthful heartbeat while it is still running so an initial install
+    // cannot look frozen at phase 4/5.
+    const heartbeat = setInterval(() => {
+      const elapsedSeconds = Math.floor((Date.now() - extractionStartedAt) / 1000)
+      onProgress(progress(4, `Extracting the local runtime… still working (${elapsedSeconds}s)`))
+    }, 1000)
+    try {
+      await extract(archive, { dir: staging })
+    } finally {
+      clearInterval(heartbeat)
+    }
     const extracted = join(staging, 'thinkiac-runtime')
     assert(isInside(staging, extracted) && hasRuntimeFiles(extracted, runtime), 'The runtime ZIP is incomplete.')
     await writeMarker(extracted, manifest, runtime)

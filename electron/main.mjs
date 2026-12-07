@@ -46,6 +46,9 @@ import {
 // inside the page appears (fallback).
 const TITLEBAR_HEIGHT = 40
 const NARROW_WIDTH = 720
+// Cloud stays opt-in while Local Desktop is the default product. Set this
+// explicitly for builds that include the Cloud surface.
+const CLOUD_ENABLED = process.env.THINKIAC_DESKTOP_CLOUD === '1'
 
 let cloud
 let dashboardWin = null
@@ -765,7 +768,11 @@ function createContentWindow(targetKey, bounds, mode, localOriginValue) {
   const content = new WebContentsView({
     webPreferences: {
       preload: join(import.meta.dirname, 'window-preload.cjs'),
-      additionalArguments: [`--thinkiac-mode=${mode}`, `--thinkiac-local-origin=${localOriginValue ?? ''}`],
+      additionalArguments: [
+        `--thinkiac-mode=${mode}`,
+        `--thinkiac-local-origin=${localOriginValue ?? ''}`,
+        ...(CLOUD_ENABLED ? ['--thinkiac-cloud-enabled'] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
     },
@@ -782,7 +789,7 @@ function createContentWindow(targetKey, bounds, mode, localOriginValue) {
   const rec = { win, content, titlebar, targetKey, titlebarVisible: true, titlebarHideResolve: null }
   titlebar.webContents.loadFile(join(import.meta.dirname, 'titlebar.html')).catch(console.error)
   titlebar.webContents.once('did-finish-load', () => pushTitlebarState(rec))
-  if (mode === 'cloud') cloud.instalarInterceptacaoDeOauth(content.webContents)
+  if (mode === 'cloud' && CLOUD_ENABLED && cloud) cloud.instalarInterceptacaoDeOauth(content.webContents)
   win.on('resize', () => layoutContentWindow(rec))
   win.on('enter-full-screen', () => layoutContentWindow(rec))
   win.on('leave-full-screen', () => layoutContentWindow(rec))
@@ -814,11 +821,11 @@ function updateMenu() {
     { role: 'viewMenu' },
     { label: 'Window', submenu: [
       { label: 'Open dashboard', accelerator: 'CmdOrCtrl+Shift+D', click: () => showDashboard() },
-      {
+      ...(CLOUD_ENABLED ? [{
         label: activeTarget === 'cloud' ? 'Switch to Local' : 'Switch to Cloud',
         accelerator: 'CmdOrCtrl+Shift+L',
         click: () => { void toggleTarget() },
-      },
+      }] : []),
       { type: 'separator' },
       { role: 'minimize' },
       { role: 'zoom' },
@@ -847,6 +854,7 @@ function createModeSplash(parent) {
 }
 
 async function changeTarget(targetKey, url) {
+  if (!CLOUD_ENABLED && isCloudTarget(targetKey)) return false
   const source = activeTarget ? windows.get(activeTarget) : null
   let destination = windows.get(targetKey)
   let created = false
@@ -980,10 +988,11 @@ async function changeTarget(targetKey, url) {
       if (!source) {
         let response
         const isCloud = isCloudTarget(targetKey)
-        const buttons = isCloud
-          ? ['Try again', 'Open dashboard', 'Quit']
-          : (logPath ? ['Try again', 'Open logs', 'Open Cloud', 'Quit'] : ['Try again', 'Open Cloud', 'Quit'])
-        const cloudIndex = isCloud ? -1 : (logPath ? 2 : 1)
+        const buttons = ['Try again']
+        if (logPath) buttons.push('Open logs')
+        const alternativeIndex = buttons.length
+        const canOpenCloud = CLOUD_ENABLED && !isCloud
+        buttons.push(canOpenCloud ? 'Open Cloud' : 'Open dashboard', 'Quit')
         for (;;) {
           const chosen = await dialog.showMessageBox({
             type: 'error',
@@ -1005,8 +1014,11 @@ async function changeTarget(targetKey, url) {
           app.quit()
           return false
         }
-        if (isCloud && response === 1) { showDashboard(); return false }
-        if (!isCloud && response === cloudIndex) return changeTarget('cloud')
+        if (response === alternativeIndex) {
+          if (canOpenCloud) return changeTarget('cloud')
+          showDashboard()
+          return false
+        }
         return changeTarget(targetKey, url)
       }
       const { response } = await dialog.showMessageBox({
@@ -1050,6 +1062,10 @@ function openTarget(targetKey, url) {
 }
 
 function toggleTarget(explicit) {
+  if (!CLOUD_ENABLED) {
+    showDashboard()
+    return true
+  }
   const target = explicit ?? (activeTarget === 'cloud' ? (lastLocalTarget ?? null) : 'cloud')
   if (!target) {
     showDashboard()
@@ -1125,7 +1141,7 @@ function showDashboard({ create = false } = {}) {
 // badge in the UI. A local environment carries its detail, its start
 // progress (if it is starting) and its last start error (if it failed).
 async function serializeProfiles() {
-  const environments = [{
+  const environments = CLOUD_ENABLED ? [{
     id: 'cloud',
     kind: 'cloud',
     name: 'Cloud',
@@ -1134,9 +1150,10 @@ async function serializeProfiles() {
     running: false,
     createdAt: null,
     lastUsedAt: null,
-  }]
+  }] : []
   for (const profile of profilesStore.profiles) {
     if (profile.kind === 'cloud') {
+      if (!CLOUD_ENABLED) continue
       environments.push({
         id: profile.id,
         slug: profile.slug,
@@ -1166,7 +1183,7 @@ async function serializeProfiles() {
       ...(await profileDetail(profile)),
     })
   }
-  return { environments, activeTarget }
+  return { environments, activeTarget, cloudEnabled: CLOUD_ENABLED }
 }
 
 function notifyDashboardProfiles() {
@@ -1343,13 +1360,13 @@ function acceptsPage(event) {
 
 function showTargetMenu(rec) {
   const template = [
-    {
+    ...(CLOUD_ENABLED ? [{
       label: 'Cloud — thinkiac.cloud',
       type: 'radio',
       checked: activeTarget === 'cloud',
       click: () => { void openTarget('cloud') },
-    },
-    ...profilesStore.profiles.map((profile) => ({
+    }] : []),
+    ...profilesStore.profiles.filter((profile) => CLOUD_ENABLED || profile.kind !== 'cloud').map((profile) => ({
       label: `${profile.name} (local environment)`,
       type: 'radio',
       checked: activeTarget === targetKeyForProfile(profile),
@@ -1477,7 +1494,7 @@ function registerDashboardControls() {
     }
   })
   ipcMain.handle('dashboard:open-cloud', (event) => {
-    if (!isDashboard(event)) return false
+    if (!CLOUD_ENABLED || !isDashboard(event)) return false
     void openTarget('cloud')
     return true
   })
@@ -1485,6 +1502,7 @@ function registerDashboardControls() {
     if (!isDashboard(event)) return false
     const profile = findProfile(id)
     if (profile?.kind === 'cloud') {
+      if (!CLOUD_ENABLED) return false
       // Cloud environments open in their own in-app window with the
       // header, like the fixed Cloud — never in the system browser.
       void openTarget(cloudTargetKeyForProfile(profile), profile.cloudUrl)
@@ -1495,6 +1513,7 @@ function registerDashboardControls() {
   })
   ipcMain.handle('dashboard:create-cloud-environment', async (event, data) => {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    if (!CLOUD_ENABLED) return { ok: false, error: 'Cloud is disabled in this build.' }
     try {
       const checked = await verifyCloudEnvironmentUrl(data?.url)
       if (!checked.valid) return { ok: false, error: checked.reason, field: 'url' }
@@ -1511,7 +1530,7 @@ function registerDashboardControls() {
     }
   })
   ipcMain.handle('dashboard:open-cloud-environment', async (event, id) => {
-    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    if (!CLOUD_ENABLED || !isDashboard(event)) return { ok: false, error: 'Cloud is disabled in this build.' }
     const profile = findProfile(id)
     if (!profile || profile.kind !== 'cloud') return { ok: false, error: 'Environment not found.' }
     void openTarget(cloudTargetKeyForProfile(profile), profile.cloudUrl)
@@ -1737,7 +1756,7 @@ function pushAppUpdateState() {
 }
 
 function receiveLink(url) {
-  if (!url) return
+  if (!CLOUD_ENABLED || !url) return
   if (cloud) cloud.tratarDeepLink(url)
   else pendingLink = url
 }
@@ -1760,7 +1779,7 @@ if (app.requestSingleInstanceLock()) {
     }
     if (!transition) showDashboard()
   })
-  app.on('open-url', (event, url) => { event.preventDefault(); receiveLink(url) })
+  if (CLOUD_ENABLED) app.on('open-url', (event, url) => { event.preventDefault(); receiveLink(url) })
   app.on('window-all-closed', () => {
     // Content windows stay hidden (not closed) when going back to the
     // dashboard; closing the dashboard already calls app.quit().
@@ -1778,8 +1797,10 @@ if (app.requestSingleInstanceLock()) {
       console.warn(error.message)
       profilesStore = { version: 1, profiles: [], blueprints: [] }
     }
-    cloud = createCloudIntegration({ focusCloud: (url) => { void focusCloud(url).catch(console.error) } })
-    cloud.registrarProtocolo()
+    if (CLOUD_ENABLED) {
+      cloud = createCloudIntegration({ focusCloud: (url) => { void focusCloud(url).catch(console.error) } })
+      cloud.registrarProtocolo()
+    }
     registerWindowControls()
     registerDashboardControls()
     // Self-update is deferred for portable builds: electron-updater cannot
@@ -1788,11 +1809,9 @@ if (app.requestSingleInstanceLock()) {
     // therefore shows only the installed version (see appUpdaterState()).
     // electron/app-update.mjs stays in the tree for a future installer route.
     updateMenu()
-    const link = pendingLink ?? cloud.deepLinkDeArgv(process.argv)
-    if (!link || !cloud.tratarDeepLink(link)) {
-      showDashboard()
-    }
-    if (!quitting) cloud.startNtfy()
+    const link = CLOUD_ENABLED ? (pendingLink ?? cloud?.deepLinkDeArgv(process.argv)) : null
+    if (!link || !cloud?.tratarDeepLink(link)) showDashboard()
+    if (!quitting && CLOUD_ENABLED) cloud?.startNtfy()
   }).catch((error) => { console.error(error); app.quit() })
 } else {
   app.quit()

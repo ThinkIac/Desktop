@@ -156,7 +156,11 @@ window.addEventListener('DOMContentLoaded', () => {
     .catch(() => { setHubVisible(true); });
   ipcRenderer.on('thinkiac:titlebar-state', (_event, state) => { setHubVisible(!state?.titlebarVisible); });
   const modeButton = hub.querySelector('#zero-mode');
-  modeButton.title = mode === 'cloud' ? 'Mudar para o modo local' : 'Mudar para o Cloud';
+  if (!process.argv.includes('--thinkiac-cloud-enabled')) {
+    modeButton.title = 'Abrir painel';
+  } else {
+    modeButton.title = mode === 'cloud' ? 'Mudar para o modo local' : 'Mudar para o Cloud';
+  }
   modeButton.addEventListener('click', async () => {
     modeButton.disabled = true;
     try {
