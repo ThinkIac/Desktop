@@ -5,7 +5,7 @@ ThinkIac Desktop opens on the **dashboard**: one list of
 environment you create. A local environment is a complete local
 ThinkIac (its own data, port, log and admin), based on the `default`
 ThinkIac profile; a cloud environment is a link to a ThinkIac page,
-opened in your browser. Clicking a local environment starts it (or
+opened in its own window, with the header. Clicking a local environment starts it (or
 opens it, if it is already running); clicking Cloud opens the Cloud
 window. Closing a content window goes back to the dashboard; closing
 the dashboard quits the app.
@@ -32,7 +32,8 @@ ThinkIac environments from the dashboard sidebar:
   Copy), installed runtime version, package count, environment data
   size, base, admin and last used. Utilities offers View logs, Open
   environment folder, Open in browser, Save as blueprint, Clone and
-  Export.
+  Export. A Packages section (see below) manages the environment's
+  packages, like ThinkIac/pkgmgr.
 - **One-click creation** — creating a local environment only asks for
   a name (and a base). The admin is generated for you: username from
   the environment name, email `<name>@local.thinkiac` and a strong
@@ -53,7 +54,7 @@ ThinkIac environments from the dashboard sidebar:
   copied, the installed runtime is not — the clone installs it on
   first boot). Export writes an environment export folder (see
   below); Import reads one back and creates a new environment — the
-  flat "+" button right of "Create environment". Clone and export
+  flat "+" button right of "Create". Clone and export
   require the environment to be stopped first. Deleting an
   environment is fast: the record is removed and the list refreshes
   immediately, while the data directory is deleted in the background.
@@ -72,7 +73,45 @@ cannot be any arbitrary page: a `thinkiac.cloud` host (including
 subdomains) is trusted as-is; any other host must serve a page whose
 title or metadata names ThinkIac, checked with a short fetch in the
 main process. A link that fails the check is rejected with a clear
-error. Cloud environments open in the system browser.
+error. Cloud environments open in their own window, with the header,
+like the fixed Cloud — never in the system browser.
+
+
+## Packages
+
+Each running local environment has a **Packages** section in its
+detail pane, managed the way ThinkIac/pkgmgr manages the runtime's
+own packages (`packages/pkgmgr` in the ThinkIac workspace):
+
+- **List** — every package in `packages/` (active) and
+  `.disabled-packages/` (disabled), with name, description, version
+  and status, plus a search box. Core packages (`shell`, `auth`,
+  `agent`, `pkgmgr`, `ui-dialogs`) are protected: they cannot be
+  disabled or removed, because the runtime depends on them.
+- **Enable / Disable** — disable moves a package to
+  `.disabled-packages/` with its version history; enable restores it
+  (a version is picked automatically when several are archived).
+- **Remove** — only disabled packages can be removed, so removal is
+  a two-step action: disable first, then remove.
+- **Install ZIP** — pick a `.zip` archive; it is uploaded to the
+  environment runtime's pkgmgr install endpoint, which validates the
+  manifest (the installed name comes from `package.json`, never from
+  the file name), extracts it into staging and renames it into place.
+  If the package already exists in another version, the dashboard
+  asks which version to keep.
+- **Install from GitHub** — enter `owner/repo` or a github.com link.
+  The runtime exposes no GitHub install route (pkgmgr's git install
+  endpoint is intentionally not registered), so the Desktop downloads
+  the repository zipball of its default branch and feeds it to the
+  same zip install above — same validation, staging and
+  version-choice flow.
+
+New installs land **disabled**: code never gains runtime access
+merely by being downloaded — enable it after reviewing the package.
+Package management needs the environment running (it talks to the
+runtime's `/pkgmgr/*` routes with the stored admin credentials); on
+a runtime too old to have pkgmgr, the section says to update the
+runtime instead of failing silently.
 
 ## Environment export format
 

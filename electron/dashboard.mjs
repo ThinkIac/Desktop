@@ -46,6 +46,8 @@ const ICONS = {
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
   bookmark: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  package: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
 }
 
 function icon(name, size = 15) {
@@ -58,6 +60,11 @@ let selected = 'cloud' // 'cloud' | environment id | 'create'
 let lastCreatedProfileId = null
 let resetOpen = false
 const dismissedStartErrors = new Set()
+// Per-environment packages (ThinkIac/pkgmgr): the runtime's own
+// package list for the selected environment, loaded lazily while it
+// is running. Kept per environment id so switching back restores the
+// last known list without refetching.
+const packagesByEnv = new Map()
 
 const esc = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -133,11 +140,11 @@ function cloudDetail(env) {
   return `
   <p class="eyebrow">Cloud environment</p>
   <h1>${esc(env.name)} <span class="status cloud"><span class="dot"></span>${fixed ? 'Always available' : 'Cloud link'}</span></h1>
-  <p class="subtitle">${fixed ? 'Your agents in the cloud, at thinkiac.cloud.' : 'A ThinkIac page, opened in your browser.'}</p>
+  <p class="subtitle">${fixed ? 'Your agents in the cloud, at thinkiac.cloud.' : 'A ThinkIac page, opened in its own window.'}</p>
   <div class="actions">
     ${fixed
       ? `<button type="button" class="primary" data-action="open-cloud">${icon('cloud')} Open Cloud</button>`
-      : `<button type="button" class="primary" data-action="open-browser-cloud">${icon('external')} Open in browser</button>`}
+      : `<button type="button" class="primary" data-action="open-cloud-environment">${icon('cloud')} Open</button>`}
     ${fixed ? '' : `<button type="button" class="danger" data-action="delete">${icon('trash')} Delete</button>`}
   </div>
   <p class="section-title">Overview</p>
@@ -209,7 +216,108 @@ function localDetail(env) {
     <button type="button" data-action="check-update">${icon('refresh')} Check for updates</button>
     <button type="button" data-action="update-runtime" ${running ? 'disabled title="Stop the environment first"' : ''}>${icon('download')} Update runtime</button>
   </div>
-  <p class="result" data-update-result hidden></p>`
+  <p class="result" data-update-result hidden></p>
+  <p class="section-title">Packages</p>
+  ${packagesBlock(env)}`
+}
+
+
+// --- Packages (per environment, ThinkIac/pkgmgr) ---------------------------
+function packageRow(pkg) {
+  const disabled = pkg.status === 'disabled'
+  const statusBadge = `<span class="status${disabled ? '' : ' running'}"><span class="dot"></span>${disabled ? 'Disabled' : 'Active'}</span>`
+  const actions = pkg.protected
+    ? '<span class="row-actions"><span style="color: var(--muted); font-size: 12px;">Core package</span></span>'
+    : disabled
+      ? `<span class="row-actions"><button type="button" data-action="packages-enable" data-name="${esc(pkg.name)}" data-version="${esc(pkg.versions?.at(-1)?.folder || '')}">Enable</button><button type="button" class="danger" data-action="packages-remove" data-name="${esc(pkg.name)}">Remove</button></span>`
+      : `<span class="row-actions"><button type="button" data-action="packages-disable" data-name="${esc(pkg.name)}">Disable</button></span>`
+  return `<div class="info-row"><span class="label"><code>${esc(pkg.name)}</code></span><span class="value">${esc(pkg.description || pkg.manifestName || '')}${pkg.version ? ` <code>v${esc(pkg.version)}</code>` : ''} ${statusBadge}${actions}</span></div>`
+}
+
+function packagesBlock(env) {
+  if (!env.running) {
+    return '<p class="empty" style="padding: 0;">Start the environment to manage its packages.</p>'
+  }
+  const state = packagesByEnv.get(env.id)
+  if (!state || state.status === 'loading') {
+    return '<p class="empty" style="padding: 0;">Loading packages…</p>'
+  }
+  if (state.status === 'error') {
+    return `<p class="result error">${esc(state.error)}</p><div class="actions" style="margin-top: 0;"><button type="button" data-action="packages-refresh">Retry</button></div>`
+  }
+  const query = (state.query || '').toLowerCase()
+  const visible = (state.packages || []).filter((pkg) =>
+    !query || `${pkg.name} ${pkg.description || ''} ${pkg.manifestName || ''}`.toLowerCase().includes(query))
+  const rows = visible.length
+    ? visible.map(packageRow).join('')
+    : '<div class="info-row"><span class="value">No packages match this search.</span></div>'
+  const notice = state.notice
+    ? `<p class="result ${state.notice.kind === 'error' ? 'error' : 'ok'}">${esc(state.notice.text)}</p>`
+    : ''
+  const choice = state.job?.status === 'choice' && state.job.conflict
+    ? `<div class="reset-form" style="margin-top: 12px;">
+      <p class="note">Version conflict for <code>${esc(state.job.conflict.name)}</code>: the installed version is ${esc(state.job.conflict.installedVersion || 'unknown')} and the uploaded ZIP has ${esc(state.job.conflict.uploadedVersion || 'unknown')}.</p>
+      <div class="actions" style="margin-bottom: 0;">
+        <button type="button" data-action="packages-choice" data-choice="uploaded" data-job="${esc(state.job.id)}">Activate ZIP version</button>
+        <button type="button" data-action="packages-choice" data-choice="installed" data-job="${esc(state.job.id)}">Keep installed version</button>
+        <button type="button" data-action="packages-choice" data-choice="cancel" data-job="${esc(state.job.id)}">Cancel</button>
+      </div>
+    </div>`
+    : ''
+  return `<div class="field" style="margin-bottom: 10px;"><input type="search" data-packages-search placeholder="Search packages…" value="${esc(state.query || '')}"></div>
+  <div class="actions" style="margin-top: 0;">
+    <button type="button" data-action="packages-install-zip">${icon('upload')} Install ZIP…</button>
+    <button type="button" data-action="packages-install-github">${icon('download')} Install from GitHub</button>
+    <button type="button" data-action="packages-refresh">${icon('refresh')} Refresh</button>
+  </div>
+  <div class="field"><label>GitHub repository</label><input type="text" data-github-repo placeholder="owner/repo or https://github.com/owner/repo"></div>
+  <p class="hint" style="margin-bottom: 12px;">${state.total ?? state.packages.length} packages · ${state.active ?? 0} active · ${state.disabled ?? 0} disabled. New installs stay disabled until you enable them.</p>
+  ${notice}
+  <div class="info" data-packages-list>${rows}</div>
+  ${choice}`
+}
+
+async function ensurePackages(env) {
+  if (!env || env.kind !== 'local' || !env.running) return
+  const state = packagesByEnv.get(env.id)
+  if (state?.status === 'loading' || state?.status === 'ready') return
+  packagesByEnv.set(env.id, { ...(state || {}), status: 'loading' })
+  const result = await window.dashboard.listPackages(env.id).catch((error) => ({ ok: false, error: error.message }))
+  if (selected !== env.id) {
+    // Switched away mid-load: drop the stale loading state so the next
+    // visit refetches instead of staying stuck on "Loading packages…".
+    packagesByEnv.delete(env.id)
+    return
+  }
+  if (!result?.ok) {
+    packagesByEnv.set(env.id, { ...(packagesByEnv.get(env.id) || {}), status: 'error', error: result?.error || 'Could not load the packages.' })
+  } else {
+    packagesByEnv.set(env.id, { ...(packagesByEnv.get(env.id) || {}), status: 'ready', packages: result.packages || [], total: result.total, active: result.active, disabled: result.disabled })
+  }
+  render()
+}
+
+async function reloadPackages(env, notice) {
+  packagesByEnv.delete(env.id)
+  if (notice) packagesByEnv.set(env.id, { status: 'idle', notice })
+  await ensurePackages(env)
+  render()
+}
+
+async function handleInstallResult(env, result) {
+  if (result?.needsChoice && result.job) {
+    const state = packagesByEnv.get(env.id) || {}
+    packagesByEnv.set(env.id, { ...state, status: 'ready', job: result.job })
+    render()
+    return
+  }
+  if (result?.ok) {
+    await reloadPackages(env, { kind: 'ok', text: result.message || 'Package installed.' })
+    return
+  }
+  const state = packagesByEnv.get(env.id) || {}
+  packagesByEnv.set(env.id, { ...state, job: null, notice: { kind: 'error', text: result?.error || 'Could not install the package.' } })
+  render()
 }
 
 function renderDetail() {
@@ -226,6 +334,7 @@ function renderDetail() {
     return
   }
   detailEl.innerHTML = env.kind === 'cloud' ? cloudDetail(env) : localDetail(env)
+  if (env.kind === 'local') void ensurePackages(env)
 }
 
 function render() {
@@ -431,6 +540,23 @@ createSubmit.addEventListener('click', async () => {
   }
 })
 
+
+detailEl.addEventListener('input', (event) => {
+  if (!event.target.matches('[data-packages-search]')) return
+  const env = environments.find((item) => item.id === selected)
+  const state = packagesByEnv.get(env?.id)
+  if (!env || !state || state.status !== 'ready') return
+  state.query = event.target.value
+  const list = detailEl.querySelector('[data-packages-list]')
+  if (!list) return
+  const query = state.query.toLowerCase()
+  const visible = (state.packages || []).filter((pkg) =>
+    !query || `${pkg.name} ${pkg.description || ''} ${pkg.manifestName || ''}`.toLowerCase().includes(query))
+  list.innerHTML = visible.length
+    ? visible.map(packageRow).join('')
+    : '<div class="info-row"><span class="value">No packages match this search.</span></div>'
+})
+
 detailEl.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-action]')
   if (!button) return
@@ -440,13 +566,13 @@ detailEl.addEventListener('click', async (event) => {
     try { await window.dashboard.openCloud() } finally { button.disabled = false }
     return
   }
-  if (action === 'open-browser-cloud') {
+  if (action === 'open-cloud-environment') {
     const env = environments.find((item) => item.id === selected)
     if (!env) return
     button.disabled = true
     try {
       const result = await window.dashboard.openCloudEnvironment(env.id)
-      if (!result?.ok) alert(result?.error || 'Could not open the link.')
+      if (!result?.ok) alert(result?.error || 'Could not open the environment.')
     } finally { button.disabled = false }
     return
   }
@@ -556,6 +682,66 @@ detailEl.addEventListener('click', async (event) => {
           await refresh()
         }
       }
+    } finally { button.disabled = false }
+    return
+  }
+  if (action === 'packages-refresh') {
+    packagesByEnv.delete(id)
+    render()
+    void ensurePackages(env)
+    return
+  }
+  if (action === 'packages-enable' || action === 'packages-disable') {
+    button.disabled = true
+    try {
+      const result = action === 'packages-enable'
+        ? await window.dashboard.enablePackage(id, button.dataset.name, button.dataset.version || undefined)
+        : await window.dashboard.disablePackage(id, button.dataset.name)
+      await reloadPackages(env, result?.ok
+        ? { kind: 'ok', text: result.message || 'Done.' }
+        : { kind: 'error', text: result?.error || 'Could not complete this action.' })
+    } finally { button.disabled = false }
+    return
+  }
+  if (action === 'packages-remove') {
+    if (!button.classList.contains('armed')) {
+      button.classList.add('armed')
+      button.textContent = 'Confirm remove?'
+      setTimeout(() => { render() }, 4000)
+      return
+    }
+    button.disabled = true
+    try {
+      const result = await window.dashboard.removePackage(id, button.dataset.name)
+      await reloadPackages(env, result?.ok
+        ? { kind: 'ok', text: result.message || 'Removed.' }
+        : { kind: 'error', text: result?.error || 'Could not remove the package.' })
+    } finally { button.disabled = false }
+    return
+  }
+  if (action === 'packages-install-zip') {
+    button.disabled = true
+    try {
+      const result = await window.dashboard.installPackageZip(id)
+      if (result?.canceled) return
+      await handleInstallResult(env, result)
+    } finally { button.disabled = false }
+    return
+  }
+  if (action === 'packages-install-github') {
+    const repo = detailEl.querySelector('[data-github-repo]')?.value || ''
+    button.disabled = true
+    try {
+      const result = await window.dashboard.installPackageGitHub(id, repo)
+      await handleInstallResult(env, result)
+    } finally { button.disabled = false }
+    return
+  }
+  if (action === 'packages-choice') {
+    button.disabled = true
+    try {
+      const result = await window.dashboard.installPackageChoice(id, button.dataset.job, button.dataset.choice)
+      await handleInstallResult(env, result)
     } finally { button.disabled = false }
     return
   }

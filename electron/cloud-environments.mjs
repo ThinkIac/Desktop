@@ -1,5 +1,6 @@
-// Cloud environments: a named link to a ThinkIac page, opened in the
-// system browser. The link is validated so it cannot be any arbitrary
+// Cloud environments: a named link to a ThinkIac page, opened in its
+// own in-app window, with the header — like the fixed Cloud, never in
+// the system browser. The link is validated so it cannot be any arbitrary
 // page: a thinkiac.cloud host is trusted as-is, any other host must
 // prove it serves a ThinkIac page (title or metadata naming ThinkIac).
 // The fetch itself lives in the main process; these helpers are pure so

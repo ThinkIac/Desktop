@@ -90,7 +90,7 @@
       font: 400 14px/1.4 var(--tk-font);
     }
     .side-item:hover { background: var(--surface-2); }
-    .side-item.selected { background: var(--bg); border-radius: var(--radius-m); box-shadow: none; }
+    .side-item.selected { background: var(--bg); border-radius: var(--radius-m) 0 0 var(--radius-m); box-shadow: none; margin-left: 4px; margin-right: 0; width: calc(100% - 4px); }
     .side-item .dot {
       flex: none;
       width: 8px;
@@ -360,7 +360,7 @@
 
     <div class="panel" id="create-panel" hidden>
       <h2>Create environment</h2>
-      <p class="panel-sub">A local environment installs on first start — the download is its first boot, which can take a few minutes. A cloud environment is just a link, opened in your browser.</p>
+      <p class="panel-sub">A local environment installs on first start — the download is its first boot, which can take a few minutes. A cloud environment is just a link, opened in its own window.</p>
       <p class="form-error" id="create-error"></p>
       <div class="field" id="field-name">
         <label for="profile-name">Environment name</label>

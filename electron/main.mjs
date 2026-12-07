@@ -2,9 +2,10 @@ import { app, BaseWindow, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, saf
 import { createServer } from 'node:net'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createCloudIntegration, isCloudUrl } from './cloud.mjs'
+import { githubZipballUrl, installJobState, parseGitHubRepo } from './packages.mjs'
 import { DEFAULT_CLOUD_URL, hasThinkiacMarker, validateCloudEnvironmentUrl } from './cloud-environments.mjs'
 import { directorySize, ensureRuntime, installedRuntimeInfo, latestRuntimeRelease, openRuntimeLog, resolveReadyTimeout, startRuntime, waitForReady } from './runtime-manager.mjs'
 import {
@@ -58,7 +59,7 @@ const localRuntimes = new Map()
 const startingState = new Map()
 const startErrors = new Map()
 let profilesStore = { version: 1, profiles: [], blueprints: [] }
-let activeTarget = null // 'cloud' | 'local:<profileId>' | null (dashboard)
+let activeTarget = null // 'cloud' | 'cloud:<profileId>' | 'local:<profileId>' | null (dashboard)
 let lastLocalTarget = null
 let transition
 let quitting = false
@@ -68,6 +69,11 @@ let cancelLocalBoot = null
 
 const userDataDir = () => app.getPath('userData')
 const targetKeyForProfile = (profile) => `local:${profile.id}`
+// Cloud environments open in their own in-app window (like the fixed
+// Cloud), never in the system browser: each gets a 'cloud:<id>' target.
+const cloudTargetKeyForProfile = (profile) => `cloud:${profile.id}`
+const cloudEnvIdForTarget = (targetKey) => targetKey.startsWith('cloud:') ? targetKey.slice('cloud:'.length) : null
+const isCloudTarget = (targetKey) => targetKey === 'cloud' || targetKey.startsWith('cloud:')
 const profileIdForTarget = (targetKey) => targetKey.startsWith('local:') ? targetKey.slice('local:'.length) : null
 const findProfile = (id) => profilesStore.profiles.find((profile) => profile.id === id)
 
@@ -338,6 +344,263 @@ async function changePasswordError(response) {
   return detail || `The runtime refused the password change (${response.status}).`
 }
 
+// --- Packages per environment (ThinkIac/pkgmgr) --------------------------
+// The app manages each running environment's packages through the
+// pkgmgr routes on that environment's own runtime (/pkgmgr/*), with
+// the stored admin credentials — the same login the password change
+// uses. pkgmgr is what the runtime itself uses: list, enable, disable,
+// remove, and zip install with a job the client polls. New installs
+// land disabled until the user enables them after review.
+//
+// GitHub has no install route in the runtime (pkgmgr's git install
+// endpoint is intentionally not registered), so a GitHub install
+// downloads the repository zipball and feeds it to pkgmgr's zip
+// install — same validation, staging and version-choice flow.
+async function runtimeAdminCookie(profile) {
+  const runtime = localRuntimes.get(profile.id)
+  if (!runtime?.origin) {
+    return { ok: false, error: 'Start the environment first: packages can only be managed while the environment runtime is running.' }
+  }
+  let password
+  try {
+    password = decryptAdminPassword(safeStorage, profile.adminPasswordEncrypted)
+  } catch (error) {
+    return { ok: false, error: `Could not read the stored admin password: ${error.message}` }
+  }
+  try {
+    const login = await fetch(`${runtime.origin}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: profile.adminEmail, password }),
+    })
+    if (!login.ok) {
+      return { ok: false, error: 'Could not log in with the stored admin password. Open the environment and check the admin credentials, then try again.' }
+    }
+    const cookie = login.headers.get('set-cookie')
+    if (!cookie) return { ok: false, error: 'The runtime did not return a session. Try again.' }
+    return { ok: true, origin: runtime.origin, cookie: cookie.split(';')[0] }
+  } catch (error) {
+    return { ok: false, error: `Could not reach the environment runtime: ${error.message}` }
+  }
+}
+
+async function pkgmgrRequest(profile, path, { method = 'GET', body, headers = {} } = {}) {
+  const session = await runtimeAdminCookie(profile)
+  if (!session.ok) return session
+  try {
+    const response = await fetch(`${session.origin}/pkgmgr${path}`, {
+      method,
+      headers: { Cookie: session.cookie, ...headers },
+      body,
+    })
+    if (response.status === 404 || response.status === 405) {
+      return { ok: false, error: 'This environment runtime is too old for package management: update the runtime to a version that includes pkgmgr.' }
+    }
+    let data = null
+    try { data = await response.json() } catch { data = null }
+    if (!response.ok) {
+      return { ok: false, error: data?.error || data?.message || `The runtime refused the request (${response.status}).` }
+    }
+    return { ok: true, data }
+  } catch (error) {
+    return { ok: false, error: `Could not reach the environment runtime: ${error.message}` }
+  }
+}
+
+function requireLocalProfile(id) {
+  const profile = findProfile(id)
+  if (!profile) return { ok: false, error: 'Environment not found.' }
+  if (profile.kind === 'cloud') return { ok: false, error: 'Cloud environments have no local packages to manage.' }
+  return { ok: true, profile }
+}
+
+async function listEnvironmentPackages(id) {
+  const checked = requireLocalProfile(id)
+  if (!checked.ok) return checked
+  const result = await pkgmgrRequest(checked.profile, '/packages')
+  if (!result.ok) return result
+  const data = result.data || {}
+  return {
+    ok: true,
+    packages: (data.packages || []).map((pkg) => ({
+      name: pkg.name,
+      status: pkg.status,
+      description: pkg.description || '',
+      version: pkg.version || '',
+      manifestName: pkg.manifestName || '',
+      protected: Boolean(pkg.protected),
+      tags: pkg.tags || [],
+      versions: pkg.versions || [],
+    })),
+    total: data.total ?? (data.packages || []).length,
+    active: data.active ?? 0,
+    disabled: data.disabled ?? 0,
+  }
+}
+
+async function setPackageEnabled(id, name, enable, version) {
+  const checked = requireLocalProfile(id)
+  if (!checked.ok) return checked
+  if (!name) return { ok: false, error: 'Package name is required.' }
+  const action = enable ? 'enable' : 'disable'
+  const result = await pkgmgrRequest(checked.profile, `/packages/${encodeURIComponent(name)}/${action}`, {
+    method: 'POST',
+    body: version ? JSON.stringify({ version }) : undefined,
+    headers: version ? { 'Content-Type': 'application/json' } : {},
+  })
+  if (!result.ok) return result
+  return { ok: true, message: `Package "${name}" was ${enable ? 'enabled' : 'disabled'}.` }
+}
+
+async function removeEnvironmentPackage(id, name) {
+  const checked = requireLocalProfile(id)
+  if (!checked.ok) return checked
+  if (!name) return { ok: false, error: 'Package name is required.' }
+  const result = await pkgmgrRequest(checked.profile, `/disabled/${encodeURIComponent(name)}`, { method: 'DELETE' })
+  if (!result.ok) {
+    if (/not found/i.test(result.error)) {
+      return { ok: false, error: `Package "${name}" is not disabled yet. Disable it first — only disabled packages can be removed.` }
+    }
+    return result
+  }
+  return { ok: true, message: `Package "${name}" was removed.` }
+}
+
+async function waitForInstallJob(profile, jobId, { timeoutMs = 120_000 } = {}) {
+  const started = Date.now()
+  for (;;) {
+    const result = await pkgmgrRequest(profile, `/jobs/${encodeURIComponent(jobId)}`)
+    if (!result.ok) return result
+    const job = result.data || {}
+    const state = installJobState(job)
+    if (state === 'done') return { ok: true, job }
+    if (state === 'error') return { ok: false, error: job.error || 'The install failed.', job }
+    if (state === 'choice') return { ok: false, needsChoice: true, job }
+    if (Date.now() - started > timeoutMs) {
+      return { ok: false, error: 'The install is still running — refresh the package list in a moment.', job }
+    }
+    await delay(1000)
+  }
+}
+
+function installJobMessage(job) {
+  const name = job?.package?.name
+  const notes = (job?.notes || []).join(' ')
+  if (job?.package?.status === 'disabled') {
+    return `"${name}" was installed but stays disabled until you enable it. ${notes}`.trim()
+  }
+  return notes || (name ? `Package "${name}" was installed.` : 'Package installed.')
+}
+
+async function installPackageFromBuffer(id, buffer, filename) {
+  const checked = requireLocalProfile(id)
+  if (!checked.ok) return checked
+  const session = await runtimeAdminCookie(checked.profile)
+  if (!session.ok) return session
+  try {
+    const form = new FormData()
+    form.append('file', new Blob([buffer], { type: 'application/zip' }), filename)
+    const response = await fetch(`${session.origin}/pkgmgr/install/zip`, {
+      method: 'POST',
+      headers: { Cookie: session.cookie },
+      body: form,
+    })
+    if (response.status === 404 || response.status === 405) {
+      return { ok: false, error: 'This environment runtime is too old for package management: update the runtime to a version that includes pkgmgr.' }
+    }
+    let data = null
+    try { data = await response.json() } catch { data = null }
+    if (!response.ok) {
+      return { ok: false, error: data?.error || data?.message || `The runtime refused the upload (${response.status}).` }
+    }
+    const job = data?.job
+    if (!job?.id) return { ok: false, error: 'The runtime did not return an install job.' }
+    const waited = await waitForInstallJob(checked.profile, job.id)
+    if (waited.ok) return { ok: true, package: waited.job.package, message: installJobMessage(waited.job) }
+    return waited
+  } catch (error) {
+    return { ok: false, error: `Could not reach the environment runtime: ${error.message}` }
+  }
+}
+
+async function installPackageFromZip(id, zipPath) {
+  if (!/\.zip$/i.test(zipPath || '')) return { ok: false, error: 'Only .zip archives are supported.' }
+  let buffer
+  try {
+    buffer = await readFile(zipPath)
+  } catch {
+    return { ok: false, error: 'Could not read the .zip file.' }
+  }
+  return installPackageFromBuffer(id, buffer, basename(zipPath))
+}
+
+async function installPackageFromGitHub(id, repoInput) {
+  const parsed = parseGitHubRepo(repoInput)
+  if (parsed.error) return { ok: false, error: parsed.error }
+  const { owner, repo } = parsed
+  // The repository's default branch, from the GitHub API. Without a
+  // token the API allows 60 requests/hour; when it fails (offline or
+  // rate-limited) fall back to trying main, then master.
+  let branch = null
+  try {
+    const meta = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'thinkiac-desktop' },
+      signal: AbortSignal.timeout(15_000),
+    })
+    if (meta.ok) {
+      branch = (await meta.json()).default_branch || null
+    } else if (meta.status === 404) {
+      return { ok: false, error: `"${owner}/${repo}" was not found on GitHub.` }
+    }
+  } catch {
+    branch = null
+  }
+  const candidates = branch ? [branch] : ['main', 'master']
+  let buffer = null
+  let usedBranch = null
+  let lastError = ''
+  for (const candidate of candidates) {
+    try {
+      const response = await fetch(githubZipballUrl({ owner, repo, branch: candidate }), {
+        headers: { 'User-Agent': 'thinkiac-desktop' },
+        signal: AbortSignal.timeout(120_000),
+      })
+      if (response.ok) {
+        buffer = Buffer.from(await response.arrayBuffer())
+        usedBranch = candidate
+        break
+      }
+      lastError = `GitHub responded ${response.status}`
+    } catch (error) {
+      lastError = error.message
+    }
+  }
+  if (!buffer) {
+    return { ok: false, error: `Could not download "${owner}/${repo}" from GitHub: ${lastError || 'unknown error'}. Check the repository name and your connection.` }
+  }
+  return installPackageFromBuffer(id, buffer, `${repo}-${usedBranch}.zip`)
+}
+
+async function chooseInstallVersion(id, jobId, choice) {
+  const checked = requireLocalProfile(id)
+  if (!checked.ok) return checked
+  if (!['installed', 'uploaded', 'cancel'].includes(choice)) return { ok: false, error: 'Unknown choice.' }
+  const result = await pkgmgrRequest(checked.profile, `/install/zip/${encodeURIComponent(jobId)}/choice`, {
+    method: 'POST',
+    body: JSON.stringify({ choice }),
+    headers: { 'Content-Type': 'application/json' },
+  })
+  if (!result.ok) return result
+  const job = result.data?.job || result.data || {}
+  const state = installJobState(job)
+  if (state === 'done') return { ok: true, package: job.package, message: installJobMessage(job) }
+  if (state === 'error') return { ok: false, error: job.error || 'The install failed.', job }
+  if (state === 'choice') return { ok: false, needsChoice: true, job }
+  const waited = await waitForInstallJob(checked.profile, jobId)
+  if (waited.ok) return { ok: true, package: waited.job.package, message: installJobMessage(waited.job) }
+  return waited
+}
+
 // --- Profile detail (issue #6) ---------------------------------------------
 // Everything the LocalWP-style detail pane shows. All reads are best
 // effort: a profile that never booted has no port, runtime version or log
@@ -445,11 +708,12 @@ function layoutContentWindow(rec) {
 }
 
 function titlebarStateFor(rec) {
-  const isCloud = rec.targetKey === 'cloud'
+  const isCloud = isCloudTarget(rec.targetKey)
+  const cloudEnv = isCloud && rec.targetKey !== 'cloud' ? findProfile(cloudEnvIdForTarget(rec.targetKey)) : null
   const profile = !isCloud ? findProfile(profileIdForTarget(rec.targetKey)) : null
   return {
     targetKey: rec.targetKey,
-    label: isCloud ? 'Cloud' : (profile?.name ?? 'Local'),
+    label: isCloud ? (cloudEnv?.name ?? 'Cloud') : (profile?.name ?? 'Local'),
     icon: isCloud ? 'cloud' : 'local',
     maximized: rec.win.isMaximized(),
     pinned: rec.win.isAlwaysOnTop(),
@@ -644,7 +908,7 @@ async function changeTarget(targetKey, url) {
     }
     if (quitting) return false
     if (!destination) {
-      const isCloud = targetKey === 'cloud'
+      const isCloud = isCloudTarget(targetKey)
       const origin = isCloud ? '' : (localRuntimes.get(profileId)?.origin ?? '')
       destination = createContentWindow(targetKey, source?.win.getNormalBounds(), isCloud ? 'cloud' : 'local', origin)
       created = true
@@ -706,7 +970,7 @@ async function changeTarget(targetKey, url) {
       const detail = error.message + (logPath ? `\n\nLocal runtime logs: ${logPath}` : '')
       if (!source) {
         let response
-        const isCloud = targetKey === 'cloud'
+        const isCloud = isCloudTarget(targetKey)
         const buttons = isCloud
           ? ['Try again', 'Open dashboard', 'Quit']
           : (logPath ? ['Try again', 'Open logs', 'Open Cloud', 'Quit'] : ['Try again', 'Open Cloud', 'Quit'])
@@ -1212,7 +1476,9 @@ function registerDashboardControls() {
     if (!isDashboard(event)) return false
     const profile = findProfile(id)
     if (profile?.kind === 'cloud') {
-      void shell.openExternal(profile.cloudUrl)
+      // Cloud environments open in their own in-app window with the
+      // header, like the fixed Cloud — never in the system browser.
+      void openTarget(cloudTargetKeyForProfile(profile), profile.cloudUrl)
       return true
     }
     void openTarget(targetKeyForProfile({ id }))
@@ -1239,7 +1505,7 @@ function registerDashboardControls() {
     if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
     const profile = findProfile(id)
     if (!profile || profile.kind !== 'cloud') return { ok: false, error: 'Environment not found.' }
-    await shell.openExternal(profile.cloudUrl)
+    void openTarget(cloudTargetKeyForProfile(profile), profile.cloudUrl)
     return { ok: true }
   })
   ipcMain.handle('dashboard:stop-profile', async (event, id) => {
@@ -1363,6 +1629,67 @@ function registerDashboardControls() {
     if (!checked.valid) return { ok: false, error: checked.reason }
     try {
       return await resetAdminPassword(id, newPassword)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:list-packages', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await listEnvironmentPackages(id)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:package-enable', async (event, id, name, version) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await setPackageEnabled(id, name, true, version)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:package-disable', async (event, id, name) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await setPackageEnabled(id, name, false)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:package-remove', async (event, id, name) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await removeEnvironmentPackage(id, name)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:package-install-zip', async (event, id) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    const picked = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'Package archive', extensions: ['zip'] }],
+    })
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, canceled: true }
+    try {
+      return await installPackageFromZip(id, picked.filePaths[0])
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:package-install-github', async (event, id, repo) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await installPackageFromGitHub(id, repo)
+    } catch (error) {
+      return { ok: false, error: error.message }
+    }
+  })
+  ipcMain.handle('dashboard:package-install-choice', async (event, id, jobId, choice) => {
+    if (!isDashboard(event)) return { ok: false, error: 'Unauthorized origin.' }
+    try {
+      return await chooseInstallVersion(id, jobId, choice)
     } catch (error) {
       return { ok: false, error: error.message }
     }
