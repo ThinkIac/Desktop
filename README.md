@@ -239,29 +239,26 @@ npm run check
 
 ## Updating the app
 
-The app updates itself — this is separate from **Update runtime**, which
-updates the profile runtime of one environment.
+The portable build does **not** self-update yet — this is separate from
+**Update runtime**, which updates the profile runtime of one environment.
 
-- On launch the app checks GitHub for a newer release (about 30 seconds
-  after start). The sidebar footer shows the installed version
-  (`App v1.0.0-ci.13`) and the result of the check.
-- When an update is available the footer shows the new version and a
-  **Download** button. Nothing downloads until you click it.
-- While downloading, the footer shows a progress bar. When the download
-  finishes, click **Update and restart**: the app closes, the portable
-  `.exe` is replaced, and the app reopens on the new version.
+- The sidebar footer shows the installed version (`App v1.0.0-ci.13`) and
+  nothing else. There is no in-app download or restart-to-update flow.
+- To get a new version, download the latest `.exe` from the
+  [releases page](https://github.com/ThinkIac/Desktop/releases) and replace
+  the old one.
 
-The **Build Windows** workflow publishes `dist/latest.yml` next to the
-`.exe` in every prerelease — that manifest is how the updater discovers
-new versions. In development (`npm start`) the footer reports that
-self-update is only available in the installed app.
+Why: in-place self-update needs an installer. The portable `.exe` is a
+self-extracting stub, and electron-updater can only install NSIS packages —
+it cannot replace the portable file itself. The updater module
+(`electron/app-update.mjs`) stays in the tree for a future installer-based
+self-update.
 
 ## Windows
 
 The **Build Windows** workflow embeds a compatible release, verifies
 the checksum and publishes `ThinkIac-<version>-win-x64.exe` as a
-pre-release, together with `latest.yml` (the update manifest the
-installed app reads to find new versions). On Windows x64, the same
+pre-release. On Windows x64, the same
 build can be run with:
 
 ```bash

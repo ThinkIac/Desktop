@@ -1,7 +1,7 @@
 import { app, BaseWindow, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, safeStorage, shell, WebContentsView } from 'electron'
 import { createServer } from 'node:net'
-import { autoUpdater } from 'electron-updater'
-import { createAppUpdater } from './app-update.mjs'
+// Note: electron-updater (electron/app-update.mjs) is kept for a future
+// installer-based self-update; portable builds do not self-update.
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -1729,7 +1729,7 @@ function registerDashboardControls() {
 function appUpdaterState() {
   return appUpdater
     ? appUpdater.getState()
-    : { status: 'unavailable', currentVersion: app.getVersion(), latestVersion: null, percent: 0, error: 'Self-update is not available.' }
+    : { status: 'unavailable', currentVersion: app.getVersion(), latestVersion: null, percent: 0, error: 'Portable builds do not self-update yet — download new versions from the releases page.' }
 }
 
 function pushAppUpdateState() {
@@ -1782,13 +1782,11 @@ if (app.requestSingleInstanceLock()) {
     cloud.registrarProtocolo()
     registerWindowControls()
     registerDashboardControls()
-    appUpdater = createAppUpdater({
-      autoUpdater,
-      isPackaged: app.isPackaged,
-      currentVersion: app.getVersion(),
-      onState: () => pushAppUpdateState(),
-    })
-    appUpdater.startAutoCheck()
+    // Self-update is deferred for portable builds: electron-updater cannot
+    // replace a portable .exe in place (it only knows how to install NSIS),
+    // and the portable target generates no update manifest. The footer
+    // therefore shows only the installed version (see appUpdaterState()).
+    // electron/app-update.mjs stays in the tree for a future installer route.
     updateMenu()
     const link = pendingLink ?? cloud.deepLinkDeArgv(process.argv)
     if (!link || !cloud.tratarDeepLink(link)) {

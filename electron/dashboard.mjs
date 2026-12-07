@@ -496,8 +496,9 @@ importButton.addEventListener('click', async () => {
 window.dashboard.onShowCreate(() => showCreate())
 // App self-update footer: driven by the state pushed from the main
 // process (and a one-time fetch at startup). This is the app's own update,
-// distinct from "Update runtime" in the environment detail.
-let appUpdateState = { status: 'idle', currentVersion: '', latestVersion: null, percent: 0, error: null }
+// distinct from "Update runtime" in the environment detail. Portable builds
+// do not self-update yet, so the footer currently shows only the version.
+let appUpdateState = { status: 'unavailable', currentVersion: '', latestVersion: null, percent: 0, error: 'Portable builds do not self-update yet — download new versions from the releases page.' }
 
 function renderAppUpdate() {
   const state = appUpdateState
@@ -524,8 +525,8 @@ function renderAppUpdate() {
   } else if (state.status === 'unavailable') {
     line = state.error || 'Self-update is only available in the installed app.'
   } else {
-    line = 'Check for app updates.'
-    actions = '<button type="button" data-app-update="check">Check for updates</button>'
+    // No update controls for portable builds: self-update is deferred.
+    line = state.error || 'Portable builds do not self-update yet.'
   }
   appUpdateEl.innerHTML = `<div class="app-update-top"><span class="app-update-version">${version}</span><span class="app-update-state">${line}</span></div>${actions ? `<div class="app-update-actions">${actions}</div>` : ''}`
 }

@@ -53,12 +53,6 @@
     },
     "portable": {
       "artifactName": "ThinkIac-${version}-win-x64.exe"
-    },
-    "publish": {
-      "provider": "github",
-      "owner": "ThinkIac",
-      "repo": "Desktop",
-      "releaseType": "prerelease"
     }
   }
 }
